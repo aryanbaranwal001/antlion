@@ -8,9 +8,8 @@ use soroban_env_host::{
 use super::call::{Setup, deploy_and_call};
 use crate::wasm::{Contract, spec};
 
-const SIDE: usize = 7;
-const CLASS: usize = 11;
-const KEY: usize = 22;
+const SIDE: usize = 6;
+const CLASS: usize = 10;
 
 /// One stored value: which storage class holds it, its key and its value, rendered short.
 #[derive(Clone, PartialEq)]
@@ -111,12 +110,7 @@ pub fn text(name: &str, d: &Data) {
 
         println!("{sig}\n");
 
-        println!(
-            "{:<SIDE$} {:<CLASS$} {:<KEY$} value",
-            "side", "class", "key"
-        );
-        print_side("sdk", s);
-        print_side("solang", l);
+        print_table(s, l);
 
         println!("\n→ layout: {verdict}\n");
     }
@@ -160,16 +154,26 @@ pub(super) fn entries_json(v: &[Entry]) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn print_side(side: &str, entries: &Side) {
-    match entries {
-        Err(e) => println!("{side:<SIDE$} [err] {e}"),
-        Ok(v) if v.is_empty() => println!("{side:<SIDE$} {:<CLASS$} (nothing stored)", "—"),
-        Ok(v) => {
-            for e in v {
-                println!(
-                    "{side:<SIDE$} {:<CLASS$} {:<KEY$} {}",
-                    e.class, e.key, e.value
-                );
+/// The entries of both sides as one table, with `│` between the columns and the key column
+/// as wide as the longest key.
+pub(super) fn print_table(sdk: &Side, solang: &Side) {
+    let key_w = [sdk, solang]
+        .into_iter()
+        .flat_map(|s| s.iter().flatten())
+        .map(|e| e.key.chars().count())
+        .fold("key".len(), usize::max);
+    let row = |side: &str, class: &str, key: &str, value: &str| {
+        println!("{side:<SIDE$} │ {class:<CLASS$} │ {key:<key_w$} │ {value}")
+    };
+    row("side", "class", "key", "value");
+    for (side, entries) in [("sdk", sdk), ("solang", solang)] {
+        match entries {
+            Err(e) => println!("{side:<SIDE$} │ [err] {e}"),
+            Ok(v) if v.is_empty() => row(side, "—", "—", "(nothing stored)"),
+            Ok(v) => {
+                for e in v {
+                    row(side, e.class, &e.key, &e.value);
+                }
             }
         }
     }

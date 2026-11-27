@@ -202,8 +202,7 @@ pub fn text(name: &str, d: &Data) {
             println!("{:>STEP$}  sdk    {}", "", s.full());
             println!("{:>STEP$}  solang {}", "", l.full());
             println!();
-            ledger::print_side("sdk", &Ok(r.sdk.storage.clone()));
-            ledger::print_side("solang", &Ok(r.solang.storage.clone()));
+            ledger::print_table(&Ok(r.sdk.storage.clone()), &Ok(r.solang.storage.clone()));
             println!();
         }
     }
