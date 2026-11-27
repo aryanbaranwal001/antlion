@@ -411,7 +411,10 @@ instantiate, so `run` shows the difference that the code makes.
 With `--detail` right after `cost` (`--report cost --detail`), each block also lists what each cost type (`ContractCostType`, the host's
 names for what it charges) charged on each side, such as `WasmInsnExec` for the contract's
 own instructions and `MemAlloc` for memory. A type's memory is what it charged. The total
-memory is the peak, which is lower when memory was given back during the call.
+memory is the peak, which is lower when memory was given back during the call. Each row
+also has a `cpu diff` and a `mem diff`, sdk minus solang. The last row, `total`, adds up
+every type: its cpu is the call's `cpu insns`, and its memory can be above `mem bytes`
+when memory was given back.
 
 A call that fails is measured too: the host charges for the work done up to the failure.
 Its block starts with `[err] ... call failed`, its error code, and the table below is its
