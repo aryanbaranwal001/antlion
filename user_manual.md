@@ -580,8 +580,15 @@ errors.
 ### events
 
 Calls every function once on a fresh deploy, with `small` arguments and every authorization
-granted, as `ledger` does, and lists the events of the call on each side. The first row of
-each side is the `result` of the call: the value, or the error code.
+granted, as `ledger` does, and lists the events of the call on each side.
+
+The table puts each sdk row above the solang row it is compared with. It starts with the
+`result` of the call on each side: the value, or the error code. Then come the `contract`
+events, paired in the order they were emitted: the first sdk event with the first solang
+event, and so on. When one side emitted more, the other side shows `(none)`.
+
+The `log` and `error` events are not compared, so they come after the table, under
+`diagnostics`: all of the sdk side, then all of the solang side, each in the order they came.
 
 | Kind | Means |
 |---|---|
