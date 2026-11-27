@@ -185,7 +185,7 @@ pub fn text(name: &str, d: &Data) {
         );
         print_side("sdk", s);
         print_side("solang", l);
-        println!("\nevents: {verdict}\n");
+        println!("\n→ events: {verdict}\n");
     }
 
     if super::notes() {
