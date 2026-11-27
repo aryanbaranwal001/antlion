@@ -153,26 +153,27 @@ pub fn text(name: &str, d: &Data) {
         }
         if let (Ok(s), Ok(l)) = (s, l) {
             println!(
-                "{:<N$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
-                "n", "sdk cpu", "solang cpu", "diff", "sdk mem", "solang mem"
+                "{:<N$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
+                "n", "sdk cpu", "solang cpu", "cpu diff", "sdk mem", "solang mem", "mem diff"
             );
             for ((n, a), b) in SIZES.iter().zip(s).zip(l) {
                 let cell = |c: &Result<Cost, String>, f: fn(&Cost) -> u64| match c {
                     Ok(c) => f(c).to_string(),
                     Err(_) => "err".to_string(),
                 };
-                let diff = match (a, b) {
-                    (Ok(a), Ok(b)) => super::signed(a.cpu as i64 - b.cpu as i64),
+                let diff = |f: fn(&Cost) -> u64| match (a, b) {
+                    (Ok(a), Ok(b)) => super::signed(f(a) as i64 - f(b) as i64),
                     _ => "—".to_string(),
                 };
                 println!(
-                    "{:<N$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
+                    "{:<N$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
                     n,
                     cell(a, |c| c.cpu),
                     cell(b, |c| c.cpu),
-                    diff,
+                    diff(|c| c.cpu),
                     cell(a, |c| c.mem),
-                    cell(b, |c| c.mem)
+                    cell(b, |c| c.mem),
+                    diff(|c| c.mem)
                 );
             }
             for (side, x) in [("sdk", s), ("solang", l)] {
