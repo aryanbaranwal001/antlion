@@ -26,8 +26,9 @@ OPTIONS
 
     --report <report>...  reports to run; required, pass `all` for every one
     --json                print one JSON document in place of the text reports
-    --bare                print only the comparison: no notes, and no lines that
-                          explain how a report ran
+    --bare                leave out the fixed notes (units, marks) and the lines
+                          that explain how a report ran; notes that come from
+                          the run, such as counts and verdicts, stay
     --detail              right after opcodes or cost; opcodes: break each bucket
                           into its opcodes; cost: add what each cost type charged
     --dump                right after opcodes only: side-by-side disassembly

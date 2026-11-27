@@ -86,10 +86,13 @@ report with the details of one, name it after `all`: `--report all cost --detail
 [opcodes](#opcodes) and [cost](#cost).
 
 `--json`, `--bare` and `--jobs <n>` come after the report names, in any order.
-`--json` prints the same results as JSON; see [JSON output](#json-output). `--bare` prints
-only the comparison: it leaves out every `note:` line, and the lines that explain how a
-report ran, such as the first line of `scaling` and `sequence`. The headings, the tables,
-the verdicts and the `[warn]`, `[err]` and `[skip]` lines stay. The JSON is the same with
+`--json` prints the same results as JSON; see [JSON output](#json-output). `--bare` leaves
+out the fixed notes, which are the same in every run: the units, and what a mark means.
+It also leaves out the lines that explain how a report ran, such as the first line of
+`scaling` and `sequence`. A note that comes from the run or from the builds stays: the
+counts of `returns` and `sequence`, the warning of `sequence` after a step that failed on
+one side, the verdict of `meta`, and the notes of `layout`. The headings, the tables, the
+verdicts and the `[warn]`, `[err]` and `[skip]` lines also stay. The JSON is the same with
 or without it.
 
 `--jobs <n>` sets how many threads the reports that call contracts use: `returns`, `cost`,

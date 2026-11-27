@@ -63,7 +63,7 @@ Add `--json` to get the same results as one JSON document, for scripts and CI:
 antlion --compare scalar_id --report all --json
 ```
 
-Add `--bare` to get only the comparison, with no notes:
+Add `--bare` to leave out the fixed notes, such as the units:
 
 ```
 antlion --compare scalar_id --report all --bare
