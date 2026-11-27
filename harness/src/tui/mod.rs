@@ -17,7 +17,13 @@ use std::{
 
 use ratatui::{
     DefaultTerminal,
-    crossterm::event::{self, Event, KeyEventKind},
+    crossterm::{
+        event::{
+            self, Event, KeyEventKind, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+            PushKeyboardEnhancementFlags,
+        },
+        execute,
+    },
 };
 
 use crate::error::{Error, Result};
@@ -52,7 +58,15 @@ pub fn run() -> Result<()> {
 
     // `init` also puts the terminal back when a panic happens, so the shell stays usable.
     let mut terminal = ratatui::init();
+    // Ask for the kitty keyboard protocol, so a key with Ctrl or Alt comes with its
+    // modifiers: Ctrl+Backspace is then not the same as Backspace. A terminal without the
+    // protocol ignores this.
+    let _ = execute!(
+        stdout(),
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    );
     let out = event_loop(&mut terminal, &mut app);
+    let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     ratatui::restore();
     out
 }
