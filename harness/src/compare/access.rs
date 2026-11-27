@@ -22,6 +22,7 @@ use crate::wasm::{Contract, spec};
 
 const SIDE: usize = 7;
 const NUM: usize = 6;
+const CLASS: usize = 10;
 
 /// The host functions that read or write contract storage, as the trace names them.
 const STORAGE_CALLS: [&str; 9] = [
@@ -335,26 +336,9 @@ pub fn text(name: &str, d: &Data) {
             }
         }
         println!();
-        let mut lines = Vec::new();
-        for (side, x) in [("sdk", s), ("solang", l)] {
-            let Ok(a) = x else { continue };
-            for w in &a.writes {
-                let after = match w.after {
-                    Some(n) => format!("{n} bytes"),
-                    None => "deleted".to_string(),
-                };
-                lines.push(format!(
-                    "{side:<SIDE$} wrote  {}: {} -> {after}",
-                    w.entry, w.before
-                ));
-            }
-            for (call, n) in &a.calls {
-                lines.push(format!("{side:<SIDE$} called {call} x{n}"));
-            }
-        }
-        if !lines.is_empty() {
-            println!("{}\n", lines.join("\n"));
-        }
+        let (sa, la) = (s.as_deref().ok(), l.as_deref().ok());
+        print_writes(sa, la);
+        print_calls(sa, la);
     }
 
     if super::notes() {
@@ -400,4 +384,91 @@ pub fn json(d: &Data) -> Value {
     }
 
     json!({ "no_spec": d.no_spec, "functions": functions, "skipped": skipped })
+}
+
+/// The size of a written entry before and after the call.
+fn change(w: &Write) -> String {
+    match w.after {
+        Some(n) => format!("{} -> {n} bytes", w.before),
+        None => format!("{} -> deleted", w.before),
+    }
+}
+
+/// The entries written. An entry with the same name on both sides, such as the instance,
+/// is one row; the others are one line each, because the two builds use other keys.
+fn print_writes(sdk: Option<&Access>, solang: Option<&Access>) {
+    let sw = sdk.map_or(&[][..], |a| &a.writes[..]);
+    let lw = solang.map_or(&[][..], |a| &a.writes[..]);
+    let find = |ws: &[Write], name: &str| ws.iter().position(|w| w.entry == name);
+
+    let paired: Vec<(&Write, &Write)> = sw
+        .iter()
+        .filter_map(|a| find(lw, &a.entry).map(|j| (a, &lw[j])))
+        .collect();
+    if !paired.is_empty() {
+        let w = paired
+            .iter()
+            .map(|(a, _)| a.entry.chars().count())
+            .fold("entry written".len(), usize::max);
+        let v = paired
+            .iter()
+            .map(|(a, _)| change(a).len())
+            .fold("sdk".len(), usize::max);
+        println!("{:<w$}  {:<v$}  solang", "entry written", "sdk");
+        for (a, b) in &paired {
+            println!("{:<w$}  {:<v$}  {}", a.entry, change(a), change(b));
+        }
+        println!();
+    }
+
+    let mut lines = Vec::new();
+    for (side, mine, other) in [("sdk", sw, lw), ("solang", lw, sw)] {
+        for w in mine.iter().filter(|w| find(other, &w.entry).is_none()) {
+            lines.push(format!("{side:<SIDE$} wrote  {}: {}", w.entry, change(w)));
+        }
+    }
+    if !lines.is_empty() {
+        println!("{}\n", lines.join("\n"));
+    }
+}
+
+/// Each storage host call and its class, with how many times each side made it.
+fn print_calls(sdk: Option<&Access>, solang: Option<&Access>) {
+    let mut keys: Vec<&String> = [sdk, solang]
+        .into_iter()
+        .flatten()
+        .flat_map(|a| a.calls.keys())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    if keys.is_empty() {
+        return;
+    }
+    let split = |k: &str| {
+        k.split_once(' ')
+            .map_or((k.to_string(), "—".to_string()), |(n, c)| {
+                (n.to_string(), c.to_string())
+            })
+    };
+    let w = keys
+        .iter()
+        .map(|k| split(k).0.len())
+        .fold("storage call".len(), usize::max);
+    let count = |a: Option<&Access>, k: &str| match a {
+        Some(a) => a.calls.get(k).copied().unwrap_or(0).to_string(),
+        None => "—".to_string(),
+    };
+    println!(
+        "{:<w$}  {:<CLASS$} {:>NUM$} {:>NUM$}",
+        "storage call", "class", "sdk", "solang"
+    );
+    for k in keys {
+        let (name, class) = split(k);
+        println!(
+            "{name:<w$}  {class:<CLASS$} {:>NUM$} {:>NUM$}",
+            count(sdk, k),
+            count(solang, k)
+        );
+    }
+    println!();
 }
