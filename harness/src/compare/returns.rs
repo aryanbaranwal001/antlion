@@ -276,8 +276,8 @@ fn row(func: &str, label: &str, s: &Answer, l: &Answer, verdict: &str) {
     // one side may have accepted the input and failed later for another reason.
     let different_errors = !s.ok && !l.ok && s.full() != l.full();
     if verdict == "DIFFER" || different_errors {
-        println!("{:>NAME$}   sdk    {}", "", s.full());
-        println!("{:>NAME$}   solang {}", "", l.full());
+        println!("{:>NAME$} ├ sdk    {}", "", s.full());
+        println!("{:>NAME$} └ solang {}", "", l.full());
     }
 }
 
