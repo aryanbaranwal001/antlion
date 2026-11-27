@@ -159,6 +159,7 @@ that has the focus.
 | `Shift+Left`, `Shift+Right` | Scroll the output to the side |
 | `Ctrl+W`, `Ctrl+U` | Delete the word before the cursor, or all text before it |
 | `Ctrl+Backspace` | Delete back to the start of the word, stopping at `-` and `/`, as in a shell |
+| `Ctrl+Left`, `Ctrl+Right` | Move to the start of the word, or to its end, stopping at `-` and `/` |
 | `Alt+Up`, `Alt+Down` | Older run, newer run from the history |
 | `Ctrl+PgUp`, `Ctrl+PgDn` | Tab before, next tab |
 | `Ctrl+S` | Save the output of the tab to a file |
