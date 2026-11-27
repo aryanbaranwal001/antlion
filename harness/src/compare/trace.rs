@@ -251,7 +251,7 @@ pub fn text(name: &str, d: &Data) {
             "same".to_string()
         } else {
             format!(
-                "differs: {same} same, {args} with other arguments, {so} sdk only, {lo} solang only"
+                "differs ({same} calls the same, {args} with different arguments, {so} only in sdk, {lo} only in solang)"
             )
         };
         println!("trace: {verdict}\n");
