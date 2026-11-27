@@ -648,11 +648,22 @@ impl App {
     /// Delete the word before the cursor, as a shell does: first anything that is not a
     /// letter, a digit or `_`, then the letters, digits and `_` before it.
     fn delete_word(&mut self) {
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let head = self.before().trim_end_matches(|c| !word(c));
-        let start = head.trim_end_matches(word).len();
+        let start = self.word_start();
         self.line.replace_range(start..self.cursor, "");
         self.cursor = start;
+    }
+
+    /// The start of the word before the cursor, by the rule of `delete_word`.
+    fn word_start(&self) -> usize {
+        let head = self.before().trim_end_matches(|c| !is_word(c));
+        head.trim_end_matches(is_word).len()
+    }
+
+    /// The end of the word after the cursor: first anything that is not a letter, a digit
+    /// or `_`, then the letters, digits and `_` after it.
+    fn word_end(&self) -> usize {
+        let tail = self.line[self.cursor..].trim_start_matches(|c| !is_word(c));
+        self.line.len() - tail.trim_start_matches(is_word).len()
     }
 
     /// The keys that edit the command line.
@@ -688,6 +699,9 @@ impl App {
                 let to = self.char_after();
                 self.line.replace_range(self.cursor..to, "");
             }
+            // Ctrl+Left and Ctrl+Right move by words; some terminals send them with Alt.
+            KeyCode::Left if ctrl || alt => self.cursor = self.word_start(),
+            KeyCode::Right if ctrl || alt => self.cursor = self.word_end(),
             KeyCode::Left => self.cursor = self.char_before(),
             KeyCode::Right => self.cursor = self.char_after(),
             KeyCode::Home => self.cursor = 0,
@@ -776,6 +790,11 @@ impl App {
             _ => self.line_key(k),
         }
     }
+}
+
+/// A letter, a digit or `_`: the chars of a word for the word keys.
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 #[cfg(test)]
@@ -880,6 +899,28 @@ mod tests {
         ctrl(&mut app, 'h');
         assert_eq!((app.line.as_str(), app.cursor), ("-- flow", 2));
         press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        ctrl(&mut app, 'u');
+        // Ctrl+Left and Ctrl+Right move by words, by the same rule; Alt does the same.
+        keys(&mut app, "--build contracts/flow");
+        press(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+        assert_eq!(app.cursor, 18);
+        press(&mut app, KeyCode::Left, KeyModifiers::ALT);
+        assert_eq!(app.cursor, 8);
+        press(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+        assert_eq!(app.cursor, 2);
+        press(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+        assert_eq!(app.cursor, 0);
+        press(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        assert_eq!(app.cursor, 7);
+        press(&mut app, KeyCode::Right, KeyModifiers::ALT);
+        assert_eq!(app.cursor, 17);
+        press(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        assert_eq!(app.cursor, 22);
+        press(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+        assert_eq!(
+            (app.line.as_str(), app.cursor),
+            ("--build contracts/flow", 22)
+        );
         ctrl(&mut app, 'u');
         // Keys at the ends of the line do nothing.
         press(&mut app, KeyCode::Backspace, KeyModifiers::NONE);

@@ -150,6 +150,7 @@ COMMAND LINE
     Enter            put in the suggestion under the cursor
     Ctrl+R           run the command
     Left Right       move the cursor; Home and End go to the start and the end
+    Ctrl+Left        move to the start of the word; Ctrl+Right to its end
     Backspace Del    delete the character before the cursor, or at it
     Ctrl+W Ctrl+U    delete the word before the cursor, or all text before it
     Ctrl+Backspace   delete back to the start of the word, stopping at - and /
