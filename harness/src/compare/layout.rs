@@ -91,7 +91,8 @@ pub fn text(d: &Data) {
         row(r.label, &r.sdk, &r.solang);
     }
 
-    if super::notes() {
+    // These notes come from the builds, so `--bare` keeps them.
+    if !d.notes.is_empty() {
         println!();
         for n in &d.notes {
             println!("note: {n}");

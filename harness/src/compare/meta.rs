@@ -212,13 +212,12 @@ pub fn text(d: &Data) {
             .collect::<Vec<_>>()
     };
     let same = sorted(s) == sorted(l);
-    if super::notes() {
-        println!();
-        if same {
-            println!("note: both builds declare the same types, errors and events");
-        } else {
-            println!("note: the builds declare different types, errors or events");
-        }
+    // The verdict comes from the builds, so `--bare` keeps it.
+    println!();
+    if same {
+        println!("note: both builds declare the same types, errors and events");
+    } else {
+        println!("note: the builds declare different types, errors or events");
     }
     println!();
 }

@@ -217,13 +217,12 @@ pub fn text(name: &str, d: &Data) {
         }
     }
 
-    if super::notes() {
-        println!();
-        println!(
-            "note: {} call(s) ran on both sides, {} disagreed, {} failed with different errors",
-            d.checked, d.differ, d.errors_differ
-        );
-    }
+    // The counts come from the run, so `--bare` keeps them.
+    println!();
+    println!(
+        "note: {} call(s) ran on both sides, {} disagreed, {} failed with different errors",
+        d.checked, d.differ, d.errors_differ
+    );
     println!();
 }
 

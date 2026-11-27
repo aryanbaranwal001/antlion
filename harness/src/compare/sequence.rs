@@ -210,19 +210,18 @@ pub fn text(name: &str, d: &Data) {
         println!("[skip] {sig}: unsupported arg types");
     }
 
-    if super::notes() {
-        println!();
-        println!(
-            "note: {} step(s) ran on both sides, {} disagreed, {} failed with different errors",
-            d.checked, d.differ, d.errors_differ
-        );
-        // A failed call writes nothing, so after it the two sides hold different state.
-        if d.rows
-            .iter()
-            .any(|r| matches!(r.verdict, "sdk failed" | "solang failed"))
-        {
-            println!("note: a step failed on one side, so later steps can differ because of it");
-        }
+    // These lines come from the run, so `--bare` keeps them.
+    println!();
+    println!(
+        "note: {} step(s) ran on both sides, {} disagreed, {} failed with different errors",
+        d.checked, d.differ, d.errors_differ
+    );
+    // A failed call writes nothing, so after it the two sides hold different state.
+    if d.rows
+        .iter()
+        .any(|r| matches!(r.verdict, "sdk failed" | "solang failed"))
+    {
+        println!("note: a step failed on one side, so later steps can differ because of it");
     }
     println!();
 }
