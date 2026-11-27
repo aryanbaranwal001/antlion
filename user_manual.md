@@ -59,7 +59,7 @@ antlion --build /abs/path/to/mypair      ->  out/mypair/
 ### Compare
 
 ```
-antlion --compare <name>... --report <report>... [--json] [--bare] [--detail | --dump] [--jobs <n>]
+antlion --compare <name>... --report <report>... [--json] [--bare] [--jobs <n>]
 ```
 
 Compares the two builds of a pair. It takes the pair's **name**, not its path, and reads
@@ -74,18 +74,23 @@ antlion exits with 1 at the end.
 antlion --compare scalar_id --report all
 antlion --compare scalar_id scalar_math --report size returns
 antlion --compare flow --report opcodes --dump
+antlion --compare flow --report cost --detail scaling opcodes --detail
 antlion --compare scalar_id --report all --json
 antlion --compare scalar_id --report all --bare
 ```
 
-`--json`, `--bare`, `--detail`, `--dump` and `--jobs <n>` come after the report names, in any order.
+`--detail` and `--dump` change only the report right before them: `cost --detail`,
+`opcodes --detail` or `opcodes --dump`. To change both `cost` and `opcodes`, give each one
+its own flag. After any other report, or after `all`, they are an error. To run every
+report with the details of one, name it after `all`: `--report all cost --detail`. See
+[opcodes](#opcodes) and [cost](#cost).
+
+`--json`, `--bare` and `--jobs <n>` come after the report names, in any order.
 `--json` prints the same results as JSON; see [JSON output](#json-output). `--bare` prints
 only the comparison: it leaves out every `note:` line, and the lines that explain how a
 report ran, such as the first line of `scaling` and `sequence`. The headings, the tables,
 the verdicts and the `[warn]`, `[err]` and `[skip]` lines stay. The JSON is the same with
-or without it. `--detail`
-affects the `opcodes` and `cost` reports, and `--dump` only `opcodes`; see
-[opcodes](#opcodes) and [cost](#cost).
+or without it.
 
 `--jobs <n>` sets how many threads the reports that call contracts use: `returns`, `cost`,
 `scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence` and `events`. The default is 4, or fewer on a machine with fewer
@@ -127,11 +132,10 @@ and `Ctrl+R` does not run it.
 
 **The suggestions.** The pane on the right lists every word that can come at the cursor,
 in the order the CLI takes them: a command first, then the pairs after `--compare` (or the
-pair folders after `--build`), then `--report`, then the reports, then `--json`, `--bare`, `--detail`,
-`--dump` and `--jobs`. A word you already typed is not suggested again, and `--detail` and
-`--dump` never go together. They show only right after the report they change, before
-the other reports: `--detail` and `--dump` after `opcodes` or `all`, and `--detail` after
-`cost`. After any other report, they do not show. The word you are
+pair folders after `--build`), then `--report`, then the reports, then `--json`, `--bare` and `--jobs`.
+A word you already typed is not suggested again. `--detail` and `--dump` show only right
+after the report they change: both after `opcodes`, and `--detail` after `cost`. After
+`all`, only `cost` and `opcodes` are suggested, so that you can give them a flag. The word you are
 typing filters the list with fuzzy search: the letters must come in order, with gaps
 allowed, so `stc` finds `struct_class`. The best match comes first. `Enter` puts in the
 suggestion under the cursor and a space after it, so the next words show at once.
@@ -404,7 +408,7 @@ For each function, `cpu insns` is the whole call. `instantiate` is the module's 
 cost, and `run` is the rest: what the function itself used. Most of a small call is
 instantiate, so `run` shows the difference that the code makes.
 
-With `--detail`, each block also lists what each cost type (`ContractCostType`, the host's
+With `--detail` right after `cost` (`--report cost --detail`), each block also lists what each cost type (`ContractCostType`, the host's
 names for what it charges) charged on each side, such as `WasmInsnExec` for the contract's
 own instructions and `MemAlloc` for memory. A type's memory is what it charged. The total
 memory is the peak, which is lower when memory was given back during the call.
@@ -627,7 +631,7 @@ have no code of their own, so they are not counted.
 | `--detail` | each kind broken down into its instructions, plus any used by one side only |
 | `--dump` | the full code of every function in two columns, instead of the counts |
 
-Both options only work with `opcodes`. With `--json`, `--detail` changes nothing and `--dump`
+Each option comes right after `opcodes`: `--report opcodes --detail`. With `--json`, `--detail` changes nothing and `--dump`
 leaves `opcodes` out; see [JSON output](#json-output).
 
 In `--dump`, the two columns are independent: each side is listed top to bottom in its own
