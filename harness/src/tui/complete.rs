@@ -101,23 +101,31 @@ fn compare(rest: &[&str], pairs: &[Pair]) -> Vec<Suggestion> {
     if after.last() == Some(&"--jobs") {
         return Vec::new();
     }
-    // The CLI reads the flags from the end, so no report can come after one.
-    let flag = after.iter().position(|w| w.starts_with("--"));
-    let reports = &after[..flag.unwrap_or(after.len())];
+    // The CLI reads the trailing flags from the end, so no report can come after one.
+    // `--detail` and `--dump` are not trailing: each changes the report right before it.
+    let flag = after.iter().position(|w| TRAILING.contains(w));
+    let words = &after[..flag.unwrap_or(after.len())];
+    let reports: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with("--"))
+        .collect();
 
     let mut out = Vec::new();
     let has = |f: &str| after.contains(&f);
-    // `--detail` and `--dump` change one report each, so they show only right after it,
-    // before the other reports. They never go together.
-    let mode: &[&str] = match reports.last() {
-        _ if has("--detail") || has("--dump") => &[],
-        Some(&"opcodes" | &"all") => &["--detail", "--dump"],
+    let mode: &[&str] = match words.last() {
+        _ if flag.is_some() => &[],
+        Some(&"opcodes") => &["--detail", "--dump"],
         Some(&"cost") => &["--detail"],
         _ => &[],
     };
     out.extend(mode.iter().map(|f| suggestion(f, What::Flag)));
-    if flag.is_none() && !reports.contains(&"all") {
-        let names = Report::ALL.iter().map(|r| r.name());
+    if flag.is_none() {
+        // After `all`, only the reports that take a flag can still add something.
+        let names = Report::ALL
+            .iter()
+            .map(|r| r.name())
+            .filter(|n| !reports.contains(&"all") || *n == "cost" || *n == "opcodes");
         let all = reports.is_empty().then_some("all");
         out.extend(
             names
@@ -261,9 +269,12 @@ mod tests {
 
         assert_eq!(
             texts("--compare flow --report all "),
-            ["--detail", "--dump", "--json", "--bare", "--jobs"]
+            ["cost", "opcodes", "--json", "--bare", "--jobs"]
         );
-        assert_eq!(texts("--compare flow --report opcodes --detail "), TRAILING);
+        assert_eq!(
+            texts("--compare flow --report cost --json "),
+            ["--bare", "--jobs"]
+        );
         assert!(texts("--compare flow --report size --jobs ").is_empty());
         assert_eq!(
             texts("--compare flow --report size --jobs 2 "),
@@ -282,11 +293,20 @@ mod tests {
         let t = texts("--compare flow --report cost ");
         assert_eq!(t[..2], ["--detail", "size"]);
         assert!(!t.contains(&"--dump".to_string()));
-        // Once another report follows, the flags of opcodes do not show at all.
+        // Once another report follows, the flags of opcodes do not show.
         let t = texts("--compare flow --report opcodes size ");
         assert_eq!(t[0], "sections");
         assert!(!t.iter().any(|f| f == "--detail" || f == "--dump"));
         assert_eq!(t[t.len() - 3..], TRAILING);
+        // After a flag, more reports can come, and the next one can take its own flag.
+        let t = texts("--compare flow --report opcodes --dump ");
+        assert_eq!(t[0], "size");
+        assert!(
+            !t.iter()
+                .any(|f| f == "--detail" || f == "--dump" || f == "opcodes")
+        );
+        let t = texts("--compare flow --report opcodes --dump cost ");
+        assert_eq!(t[0], "--detail");
     }
 
     fn details_of(before: &str) -> (String, Vec<String>) {

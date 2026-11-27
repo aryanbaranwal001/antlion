@@ -299,7 +299,7 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
             Report::Cost => emit(
                 r.name(),
                 cost::collect(&sdk, &solang),
-                |d| cost::text(name, d, args.mode),
+                |d| cost::text(name, d, args.cost),
                 cost::json,
                 out,
             ),
@@ -353,9 +353,9 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
                 out,
             ),
             Report::Opcodes => match out {
-                None => opcodes::text(&sdk, &solang, args.mode),
+                None => opcodes::text(&sdk, &solang, args.opcodes),
                 // A disassembly is not numbers, so it has no JSON form.
-                Some(_) if args.mode == Mode::Dump => {
+                Some(_) if args.opcodes == Mode::Dump => {
                     let note = "opcodes --dump".to_string();
                     if !no_json.contains(&note) {
                         no_json.push(note);

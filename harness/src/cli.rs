@@ -20,12 +20,15 @@ pub struct Compare {
     pub json: bool,
     /// Leave out the notes and the lines that explain how a report ran.
     pub bare: bool,
-    pub mode: Mode,
+    /// How `cost` is shown: `Totals`, or `Detail` from `cost --detail`.
+    pub cost: Mode,
+    /// How `opcodes` is shown, from `opcodes --detail` or `opcodes --dump`.
+    pub opcodes: Mode,
     /// Threads for the reports that call contracts. `None` leaves the choice to `compare`.
     pub jobs: Option<usize>,
 }
 
-/// How the `opcodes` report is shown.
+/// How `cost` or `opcodes` is shown. The flag comes right after its report.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Totals,
@@ -57,7 +60,7 @@ pub fn parse(args: &[String]) -> Result<Command> {
 fn compare(args: &[String]) -> Result<Compare> {
     let names: Vec<&str> = Report::ALL.iter().map(|r| r.name()).collect();
     let usage = format!(
-        "[err] usage: --compare <name>... --report {}|all [--json] [--bare] [--detail|--dump] [--jobs <n>]",
+        "[err] usage: --compare <name>... --report {}|all [--json] [--bare] [--jobs <n>]; cost takes --detail and opcodes takes --detail or --dump, right after it",
         names.join("|")
     );
 
@@ -79,16 +82,13 @@ fn compare(args: &[String]) -> Result<Compare> {
         )));
     };
 
-    // Trailing flags, in any order: `--json`, `--bare`, one of `--detail` or `--dump`,
-    // and `--jobs <n>`.
+    // Trailing flags, in any order: `--json`, `--bare` and `--jobs <n>`.
     let bad_jobs = || Error::usage("--jobs needs a number, 1 or more");
-    let (mut reports, mut json, mut bare, mut mode, mut jobs) = (rest, false, false, None, None);
+    let (mut reports, mut json, mut bare, mut jobs) = (rest, false, false, None);
     while let Some((last, elements)) = reports.split_last() {
         match last.as_str() {
             "--json" if !json => json = true,
             "--bare" if !bare => bare = true,
-            "--detail" if mode.is_none() => mode = Some(Mode::Detail),
-            "--dump" if mode.is_none() => mode = Some(Mode::Dump),
             "--jobs" if jobs.is_none() => return Err(bad_jobs()),
             n if jobs.is_none() && elements.last().is_some_and(|f| f == "--jobs") => {
                 let n: usize = n.parse().map_err(|_| bad_jobs())?;
@@ -112,9 +112,34 @@ fn compare(args: &[String]) -> Result<Compare> {
 
     // Every name is checked before any pair is read, so a wrong one stops the run before
     // any output.
-    let mut parsed = Vec::new();
-    for r in reports.iter().filter(|r| *r != "all") {
-        parsed.push(Report::parse(r)?);
+    // `--detail` and `--dump` change only the report right before them.
+    let (mut parsed, mut cost, mut opcodes) = (Vec::new(), None, None);
+    for (i, r) in reports.iter().enumerate() {
+        let flag = match r.as_str() {
+            "all" => continue,
+            "--detail" => Mode::Detail,
+            "--dump" => Mode::Dump,
+            _ => {
+                parsed.push(Report::parse(r)?);
+                continue;
+            }
+        };
+        let slot = match (i.checked_sub(1).map(|j| reports[j].as_str()), flag) {
+            (Some("cost"), Mode::Detail) => &mut cost,
+            (Some("opcodes"), _) => &mut opcodes,
+            _ => {
+                return Err(Error::usage(format!(
+                    "`{r}` must come right after the report it changes: `cost --detail`, `opcodes --detail` or `opcodes --dump`\n{usage}"
+                )));
+            }
+        };
+        if slot.is_some_and(|m| m != flag) {
+            return Err(Error::usage(format!(
+                "`{}` takes one of `--detail` or `--dump`\n{usage}",
+                reports[i - 1]
+            )));
+        }
+        *slot = Some(flag);
     }
     let reports = if reports.iter().any(|r| r == "all") {
         Report::ALL.to_vec()
@@ -127,7 +152,8 @@ fn compare(args: &[String]) -> Result<Compare> {
         reports: first_of_each(reports),
         json,
         bare,
-        mode: mode.unwrap_or(Mode::Totals),
+        cost: cost.unwrap_or(Mode::Totals),
+        opcodes: opcodes.unwrap_or(Mode::Totals),
         jobs,
     })
 }
@@ -204,7 +230,7 @@ mod tests {
         assert_eq!(c.reports, [Report::Size]);
         assert!(!c.json);
         assert!(!c.bare);
-        assert_eq!(c.mode, Mode::Totals);
+        assert_eq!((c.cost, c.opcodes), (Mode::Totals, Mode::Totals));
     }
 
     #[test]
@@ -217,18 +243,38 @@ mod tests {
 
     #[test]
     fn trailing_flags_in_any_order() {
-        let c = compare_of("--compare flow --report opcodes --detail --json");
-        assert!(c.json);
-        assert_eq!(c.mode, Mode::Detail);
-
-        let c = compare_of("--compare flow --report opcodes --json --dump");
-        assert!(c.json);
-        assert_eq!(c.mode, Mode::Dump);
-
         let c = compare_of("--compare flow --report size --bare --jobs 2 --json");
         assert!(c.bare && c.json);
         assert_eq!(c.jobs, Some(2));
         assert!(is_usage("--compare flow --report size --bare --bare"));
+    }
+
+    #[test]
+    fn mode_flags_follow_their_report() {
+        let c = compare_of("--compare flow --report cost --detail scaling");
+        assert_eq!(c.reports, [Report::Cost, Report::Scaling]);
+        assert_eq!((c.cost, c.opcodes), (Mode::Detail, Mode::Totals));
+
+        let c = compare_of("--compare flow --report opcodes --dump cost --detail --json");
+        assert!(c.json);
+        assert_eq!((c.cost, c.opcodes), (Mode::Detail, Mode::Dump));
+
+        let c = compare_of("--compare flow --report cost opcodes --detail");
+        assert_eq!((c.cost, c.opcodes), (Mode::Totals, Mode::Detail));
+
+        let c = compare_of("--compare flow --report all cost --detail");
+        assert_eq!(c.reports, Report::ALL);
+        assert_eq!(c.cost, Mode::Detail);
+
+        // A flag after any other report, or after `all`, changes nothing it could name.
+        assert!(is_usage("--compare flow --report cost scaling --detail"));
+        assert!(is_usage("--compare flow --report all --detail"));
+        assert!(is_usage("--compare flow --report cost --dump"));
+        assert!(is_usage("--compare flow --report --detail"));
+        assert!(is_usage(
+            "--compare flow --report opcodes --detail opcodes --dump"
+        ));
+        assert!(is_usage("--compare flow --report cost --json --detail"));
     }
 
     #[test]
