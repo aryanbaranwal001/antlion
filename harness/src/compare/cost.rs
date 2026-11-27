@@ -363,9 +363,10 @@ fn header() {
 fn types(s: &Cost, l: &Cost) {
     println!();
     println!(
-        "{:<TYPE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
-        "cost type", "sdk cpu", "solang cpu", "sdk mem", "solang mem"
+        "{:<TYPE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
+        "cost type", "sdk cpu", "solang cpu", "cpu diff", "sdk mem", "solang mem", "mem diff"
     );
+    let diff = |a: u64, b: u64| super::signed(a as i64 - b as i64);
     let get = |c: &Cost, ty| c.types.iter().find(|t| t.ty == ty).copied();
     for ty in ContractCostType::variants() {
         let (a, b) = (get(s, ty), get(l, ty));
@@ -375,14 +376,29 @@ fn types(s: &Cost, l: &Cost) {
         let zero = TypeCost { ty, cpu: 0, mem: 0 };
         let (a, b) = (a.unwrap_or(zero), b.unwrap_or(zero));
         println!(
-            "{:<TYPE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
+            "{:<TYPE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
             ty.name(),
             a.cpu,
             b.cpu,
+            diff(a.cpu, b.cpu),
             a.mem,
-            b.mem
+            b.mem,
+            diff(a.mem, b.mem)
         );
     }
+    let sum = |c: &Cost, f: fn(&TypeCost) -> u64| c.types.iter().map(f).sum::<u64>();
+    let (sc, lc) = (sum(s, |t| t.cpu), sum(l, |t| t.cpu));
+    let (sm, lm) = (sum(s, |t| t.mem), sum(l, |t| t.mem));
+    println!(
+        "{:<TYPE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
+        "total",
+        sc,
+        lc,
+        diff(sc, lc),
+        sm,
+        lm,
+        diff(sm, lm)
+    );
 }
 
 /// A side whose measure failed is `{"err": ...}` and has no `diff`. A call that failed has
