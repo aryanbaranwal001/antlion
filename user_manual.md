@@ -492,13 +492,17 @@ The first table has one row per side:
 | `bytes` | the bytes it writes, which the network charges for |
 | `result` | what the call returned, or its error |
 
-Then, for each side:
+Then come the entries the call wrote, with each entry's size before and after, in bytes.
+An entry with the same name on both sides, such as the instance entry, is one row of the
+`entry written` table, with a column for each side. The two builds store other data under
+other keys, so each other entry is a line of its own, such as
+`sdk     wrote  persistent PERS: 0 -> 76 bytes`. Instance storage is one entry, the contract
+instance, so a write to any instance key rewrites all of it.
 
-- `wrote` names each entry written and its size before and after, in bytes. Instance
-  storage is one entry, the contract instance, so a write to any instance key rewrites all
-  of it.
-- `called` counts each storage host call, such as `get_contract_data`, with its storage
-  class: `instance`, `persistent` or `temporary`.
+Last, the `storage call` table counts each storage host call, such as `get_contract_data`,
+with its storage class (`instance`, `persistent` or `temporary`) and how many times each side
+made it. A call with no class, such as a TTL extension, shows `—` as its class. The
+counts do not show the order of the calls; `trace` does.
 
 ### trace
 
