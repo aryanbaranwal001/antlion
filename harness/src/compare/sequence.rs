@@ -199,8 +199,8 @@ pub fn text(name: &str, d: &Data) {
         let (s, l) = (&r.sdk.answer, &r.solang.answer);
         let different_errors = r.verdict == "both failed" && s.full() != l.full();
         if r.verdict != "same" && r.verdict != "both failed" || different_errors {
-            println!("{:>STEP$}  sdk    {}", "", s.full());
-            println!("{:>STEP$}  solang {}", "", l.full());
+            println!("{:>STEP$} ├ sdk    {}", "", s.full());
+            println!("{:>STEP$} └ solang {}", "", l.full());
             println!();
             ledger::print_table(&Ok(r.sdk.storage.clone()), &Ok(r.solang.storage.clone()));
             println!();
