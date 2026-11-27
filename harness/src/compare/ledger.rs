@@ -118,7 +118,7 @@ pub fn text(name: &str, d: &Data) {
         print_side("sdk", s);
         print_side("solang", l);
 
-        println!("\nlayout: {verdict}\n");
+        println!("\n→ layout: {verdict}\n");
     }
 }
 
