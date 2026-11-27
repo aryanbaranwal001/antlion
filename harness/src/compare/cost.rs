@@ -358,8 +358,9 @@ fn header() {
 }
 
 /// What each cost type charged on each side, in the host's order. A type that only one
-/// side charged shows 0 on the other. A type's mem is what it charged; the total is the
-/// peak, which is lower when memory was given back.
+/// side charged shows 0 on the other. A type's mem is what it charged. The call's mem is
+/// the rise of the peak in use, so it is below the sum only when memory was given back
+/// in the middle of the call and more was charged after.
 fn types(s: &Cost, l: &Cost) {
     println!();
     println!(
