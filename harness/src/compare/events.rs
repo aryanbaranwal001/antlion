@@ -179,12 +179,7 @@ pub fn text(name: &str, d: &Data) {
         };
 
         println!("{sig}\n");
-        println!(
-            "{:<SIDE$} {:<KIND$} {:<TOPICS$} data",
-            "side", "kind", "topics"
-        );
-        print_side("sdk", s);
-        print_side("solang", l);
+        print_pairs(s, l);
         println!("\n→ events: {verdict}\n");
     }
 
@@ -194,23 +189,61 @@ pub fn text(name: &str, d: &Data) {
     }
 }
 
-fn print_side(side: &str, s: &Side) {
-    let run = match s {
-        Err(e) => {
-            println!("{side:<SIDE$} [err] {e}");
-            return;
+/// The contract events of one side, or every other event of it.
+fn events(s: &Side, contract: bool) -> Vec<&Event> {
+    s.iter()
+        .flat_map(|r| &r.events)
+        .filter(|e| (e.kind == "contract") == contract)
+        .collect()
+}
+
+/// The result and the contract events, each sdk row above the solang row it is compared
+/// with; then the diagnostics of each side, not compared, in the order they came.
+fn print_pairs(sdk: &Side, solang: &Side) {
+    let row = |kind: &str, side: &str, e: Option<&Event>| match e {
+        Some(e) => {
+            let mark = if e.failed { " *" } else { "" };
+            let topics = format!("[{}]", e.topics.join(", "));
+            println!(
+                "{kind:<KIND$} {side:<SIDE$} {topics:<TOPICS$} {}{mark}",
+                e.data
+            );
         }
-        Ok(r) => r,
+        None => println!("{kind:<KIND$} {side:<SIDE$} (none)"),
     };
-    println!("{side:<SIDE$} {:<KIND$} {}", "result", run.result);
-    for e in &run.events {
-        let mark = if e.failed { " *" } else { "" };
-        println!(
-            "{side:<SIDE$} {:<KIND$} {:<TOPICS$} {}{mark}",
-            e.kind,
-            format!("[{}]", e.topics.join(", ")),
-            e.data
-        );
+    let result = |s: &Side| match s {
+        Ok(r) => r.result.clone(),
+        Err(e) => format!("[err] {e}"),
+    };
+
+    println!(
+        "{:<KIND$} {:<SIDE$} {:<TOPICS$} data",
+        "kind", "side", "topics"
+    );
+    println!("{:<KIND$} {:<SIDE$} {}", "result", "sdk", result(sdk));
+    println!("{:<KIND$} {:<SIDE$} {}", "", "solang", result(solang));
+    let (a, b) = (events(sdk, true), events(solang, true));
+    for i in 0..a.len().max(b.len()) {
+        row("contract", "sdk", a.get(i).copied());
+        row("", "solang", b.get(i).copied());
+    }
+
+    let diagnostics = [
+        ("sdk", events(sdk, false)),
+        ("solang", events(solang, false)),
+    ];
+    if diagnostics.iter().any(|(_, d)| !d.is_empty()) {
+        println!("\ndiagnostics");
+        for (side, d) in &diagnostics {
+            for e in d {
+                let mark = if e.failed { " *" } else { "" };
+                let topics = format!("[{}]", e.topics.join(", "));
+                println!(
+                    "{side:<SIDE$} {:<KIND$} {topics:<TOPICS$} {}{mark}",
+                    e.kind, e.data
+                );
+            }
+        }
     }
 }
 
