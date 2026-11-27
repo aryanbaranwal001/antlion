@@ -264,9 +264,9 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
             header();
             metric_row("cpu insns", s.cpu, l.cpu);
             if let Some((ms, ml)) = module {
-                metric_row("  instantiate", ms.instantiate.cpu, ml.instantiate.cpu);
+                metric_row("├ instantiate", ms.instantiate.cpu, ml.instantiate.cpu);
                 row(
-                    "  run",
+                    "└ run",
                     s.cpu as i64 - ms.instantiate.cpu as i64,
                     l.cpu as i64 - ml.instantiate.cpu as i64,
                 );
