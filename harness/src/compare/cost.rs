@@ -1,18 +1,14 @@
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 use soroban_env_host::{
-    Env, EnvBase, Host, HostError, Symbol,
+    AddressObject, Env, EnvBase, Host, HostError, Symbol,
     xdr::{ContractCostType, ScSpecTypeDef},
 };
 
 use super::access;
-use super::call::{Cost, Setup, TypeCost, charged, deploy, trackers};
+use super::call::{Cost, Setup, TypeCost, charged, deploy, deploy_elsewhere, trackers};
 use crate::cli::Mode;
 use crate::wasm::{Contract, spec};
-
-/// How many times each call is measured, each time on a fresh host. The host's metering
-/// must give the same cost every time: the network agrees on it.
-const RUNS: usize = 3;
 
 const LABEL: usize = 13;
 const NUM: usize = 12;
@@ -31,7 +27,8 @@ const ABSENT: &str = "antlion_absent";
 /// measured too: its cost is the cost to fail.
 type Outcome = Result<(Cost, Option<String>), String>;
 
-/// One side's measurement of one call, and whether every run gave the same cost.
+/// One side's measurement of one call, and whether it cost the same at another address,
+/// ledger and time.
 struct Side {
     /// The error is one that stopped the measure itself, such as a failed deploy.
     cost: Result<Cost, String>,
@@ -105,13 +102,13 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
                         return Item::Unsupported(spec::sig(f));
                     }
                     // Errors are kept as text, so a result can come back from another thread.
-                    let once =
-                        |wasm, kind| measure(wasm, iface, &f.name, &f.inputs, kind).map_err(text);
+                    let measure = |wasm, kind, at| {
+                        measure(wasm, iface, &f.name, &f.inputs, kind, at).map_err(text)
+                    };
+                    let once = |wasm, kind| measure(wasm, kind, deploy as Deploy);
                     let run = |wasm| {
-                        let runs: Vec<Outcome> =
-                            (0..RUNS).map(|_| once(wasm, spec::Inputs::Small)).collect();
-                        let steady = runs.iter().all(|r| *r == runs[0]);
-                        let first = runs.into_iter().next().expect("RUNS is at least one");
+                        let first = once(wasm, spec::Inputs::Small);
+                        let steady = measure(wasm, spec::Inputs::Small, deploy_elsewhere) == first;
                         Side {
                             failed: first.as_ref().ok().and_then(|(_, e)| e.clone()),
                             cost: first.map(|(c, _)| c),
@@ -327,7 +324,7 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
         println!("note: run is the cpu less instantiate");
     }
     for u in &unsteady {
-        println!("[warn] {u}: the cost was not the same in all {RUNS} runs");
+        println!("[warn] {u}: the cost changed at another address, ledger and time");
     }
     for x in &drift {
         println!("[warn] {x}");
@@ -527,27 +524,31 @@ pub fn json(d: &Data) -> Value {
 
     json!({
         "no_spec": d.no_spec,
-        "runs": RUNS,
         "module": { "sdk": module(&d.module.0), "solang": module(&d.module.1) },
         "functions": functions,
         "skipped": skipped,
     })
 }
 
-/// What one call of `func` consumed, with `kind` arguments and the module cached, and its
-/// error code if it failed. The cost is read around the call alone, as in `call`.
+/// A way to deploy a module into a fresh host: `deploy` or `deploy_elsewhere`.
+type Deploy = fn(&[u8], Setup) -> Result<(Host, AddressObject), HostError>;
+
+/// What one call of `func` consumed, with `kind` arguments and the module cached, on a host
+/// that `at` deployed, and its error code if it failed. The cost is read around the call
+/// alone, as in `call`.
 fn measure(
     wasm: &[u8],
     iface: &spec::Interface,
     func: &str,
     inputs: &[ScSpecTypeDef],
     kind: spec::Inputs,
+    at: Deploy,
 ) -> Result<(Cost, Option<String>), HostError> {
     let setup = Setup {
         cached: true,
         authed: false,
     };
-    let (host, contract) = deploy(wasm, setup)?;
+    let (host, contract) = at(wasm, setup)?;
     let args = spec::build_args(&host, contract.to_val(), iface, inputs, kind)?;
     let sym = Symbol::from(host.symbol_new_from_slice(func.as_bytes())?);
     let argv = host.vec_new_from_slice(&args)?;

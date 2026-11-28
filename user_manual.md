@@ -438,9 +438,11 @@ side or both, at `small` and at `large`, `bound` and `neg`. For each it gives th
 of each side and whether that side failed (`failed`), answered (`ok`) or could not be
 measured (`err`).
 
-Every call runs 3 times, each time on a fresh host. The metering must give the same cost
-every time, because every node on the network must agree on it. The last note says so, and
-a `[warn]` line names any call whose cost changed.
+Every call runs a second time, on a fresh host where the contract has another address and
+the ledger has a later sequence number and a later timestamp. None of these may change
+what the call costs. The host meters the same way every time, so running the same call
+again could only find a bug in antlion; a cost that changes here is a real finding about the
+compiled code. A `[warn]` line at the end names any call whose cost changed.
 
 ### scaling
 

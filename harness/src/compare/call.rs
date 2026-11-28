@@ -67,7 +67,24 @@ pub fn charged(before: &[TypeCost], after: &[TypeCost]) -> Vec<TypeCost> {
 /// Deploy `wasm` into a fresh host, set up as `setup` says. Returns the host and the
 /// contract's address.
 pub fn deploy(wasm: &[u8], setup: Setup) -> Result<(Host, AddressObject), HostError> {
+    deploy_on(Host::test_host_with_recording_footprint(), wasm, setup)
+}
+
+/// Deploy as `deploy` does, but at another contract address, a later ledger sequence
+/// number and a later timestamp. None of these may change what a call costs.
+pub fn deploy_elsewhere(wasm: &[u8], setup: Setup) -> Result<(Host, AddressObject), HostError> {
     let host = Host::test_host_with_recording_footprint();
+    host.with_mut_ledger_info(|li| {
+        li.sequence_number += 1_000_000;
+        li.timestamp += 1_000_000_000;
+    })?;
+    // Drawn only to move the generator on, so the account and the salt, and with them the
+    // contract address, differ from those of `deploy`.
+    generate_bytes_array(&host);
+    deploy_on(host, wasm, setup)
+}
+
+fn deploy_on(host: Host, wasm: &[u8], setup: Setup) -> Result<(Host, AddressObject), HostError> {
     let account = generate_account_id(&host);
     let salt = generate_bytes_array(&host);
     let contract = host.register_test_contract_wasm_from_source_account(wasm, account, salt)?;
