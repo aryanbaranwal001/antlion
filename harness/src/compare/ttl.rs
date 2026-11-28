@@ -12,8 +12,6 @@ use super::ledger::show;
 use crate::wasm::{Contract, spec};
 
 const SIDE: usize = 7;
-const ENTRY: usize = 30;
-const NUM: usize = 10;
 const FUNC: usize = 12;
 const VALUE: usize = 24;
 
@@ -339,21 +337,31 @@ pub fn text(name: &str, d: &Data) {
                 Ok(c) => {
                     for (entry, before, after) in changed(c) {
                         let before = before.map_or_else(|| "new".to_string(), |b| b.to_string());
-                        rows.push(format!(
-                            "{side:<SIDE$} {entry:<ENTRY$} {before:>NUM$} {after:>NUM$}"
-                        ));
+                        rows.push((side, Ok((entry, before, after))));
                     }
                 }
-                Err(e) => rows.push(format!("{side:<SIDE$} [err] {e}")),
+                Err(e) => rows.push((side, Err(e))),
             }
         }
-        // Only the entries the call created or whose lifetime it changed.
+        // Only the entries the call created or whose lifetime it changed. Each column is as
+        // wide as its longest cell, and every cell starts under its heading.
         if !rows.is_empty() {
+            let cells = || rows.iter().filter_map(|(_, r)| r.as_ref().ok());
+            let entry = cells().map(|c| c.0.chars().count()).fold(5, usize::max);
+            let until = cells().map(|c| c.1.len()).fold(10, usize::max);
             println!(
-                "{:<SIDE$} {:<ENTRY$} {:>NUM$} {:>NUM$}",
-                "side", "entry", "live until", "now"
+                "{:<SIDE$} {:<entry$}  {:<until$}  now",
+                "side", "entry", "live until"
             );
-            println!("{}\n", rows.join("\n"));
+            for (side, r) in &rows {
+                match r {
+                    Ok((e, before, after)) => {
+                        println!("{side:<SIDE$} {e:<entry$}  {before:<until$}  {after}")
+                    }
+                    Err(e) => println!("{side:<SIDE$} [err] {e}"),
+                }
+            }
+            println!();
         }
         for (side, x) in [("sdk", s), ("solang", l)] {
             if let Ok(c) = x {
