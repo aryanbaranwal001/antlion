@@ -52,7 +52,7 @@ REPORTS
     access      which ledger entries each call reads and writes, their sizes, and
                 every storage host call it makes, run as the network runs it
     trace       every host call each call makes, in order, with its arguments,
-                counted and lined up side by side
+                return value and cpu, counted and lined up side by side
     ttl         how long each entry lives, the rent of the deploy and of each
                 call, and what each side does once its entries expire
     sequence    every function called in order on one deploy, twice over

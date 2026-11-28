@@ -506,29 +506,35 @@ counts do not show the order of the calls; `trace` does.
 
 ### trace
 
-Every host call that each call makes, in order, with its arguments. The run is the one
-`access` makes: once in recording mode, then again in enforcing mode with a trace of every
-host call.
+Every host call that each call makes, in order, with its arguments, what it returned and
+what it cost. The run is the one `access` makes: once in recording mode, then again in
+enforcing mode with a trace of every host call.
 
 For each function there are three parts:
 
-1. A table of each host function and how many times each side called it, with the total
-   and what the call returned.
+1. A table of each host function, how many times each side called it, and the CPU
+   instructions those calls charged on each side. The `total` row counts every call, and
+   its CPU is that of the host calls the contract made itself, so a nested call is not
+   counted twice. Below it is what the call returned.
 2. The two traces in order, lined up by host function name so that the longest run of
-   names that both share stays together. Each line starts with a mark:
+   names that both share stays together. Each line has a mark, the side, the CPU of the
+   call on each side, and the call as `name(arguments) -> return value`:
 
    | Mark | Means |
    |---|---|
-   | `=` | the same host function with the same arguments on both sides |
-   | `~` | the same host function with other arguments; both lines are shown |
+   | `=` | the same host function with the same arguments and return value on both sides |
+   | `~` | the same host function with other arguments or another return value; both lines are shown |
    | `-` | a call only the sdk side makes |
    | `+` | a call only the solang side makes |
 
 3. A last line, `trace: same`, or `trace: differs` with how many lines of each kind.
 
-An argument is shown as the host renders it, cut to 40 characters; the JSON has it in
-full. An object argument is a handle, such as `Vec(obj#3)`, so two equal objects can show
-different numbers.
+The CPU of a host call runs from the call to its return, so it includes the host calls
+nested in it. An object, which the host passes as a handle such as `Vec(obj#3)`, is read
+from the host and shown as its value, such as `Vec([1u32, 2u32])`, so two equal objects
+look the same. The read is not the contract's work, so what it charges to the budget is
+taken off every CPU number. A value is cut to 40 characters; the JSON has it in full, and
+gives each call's `returned`, `cpu` and `depth` (how many host calls it is nested in).
 
 ### ttl
 

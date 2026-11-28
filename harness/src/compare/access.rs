@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use soroban_env_host::{
-    HostError, TraceEvent, TraceHook, TryFromVal, Val,
+    Host, HostError, Object, Tag, TraceEvent, TraceHook, TryFromVal, Val,
     budget::Budget,
     e2e_invoke::{
         self, RecordingInvocationAuthMode, RecordingInvocationAuthParams, TtlLedgerEntryMeta,
@@ -46,12 +46,116 @@ struct Write {
     after: Option<u32>,
 }
 
-/// One host call the contract made: the host function's name and each argument, as the
-/// trace renders it. An object argument is a handle, such as `Vec(obj#3)`.
+/// One host call the contract made: the host function's name, each argument and what it
+/// returned. An object is shown as its value, not as its handle.
 #[derive(Clone, PartialEq)]
 pub(super) struct HostCall {
     pub(super) name: &'static str,
     pub(super) args: Vec<String>,
+    /// The value it returned, or `[err] ...` when it failed.
+    pub(super) ret: String,
+    /// The CPU instructions charged from the call to its return, nested host calls included.
+    pub(super) cpu: u64,
+    /// How many host calls it is nested in: 0 for a call the contract made itself.
+    pub(super) depth: usize,
+}
+
+/// The host calls of one run, as the trace hook records them.
+#[derive(Default)]
+struct Tracer {
+    calls: Vec<HostCall>,
+    /// The calls not yet returned: their index, and the CPU when they began.
+    open: Vec<(usize, u64)>,
+    /// What reading the values of objects charged to the budget. It is not the contract's
+    /// work, so it is taken off every number the run gives.
+    cpu: u64,
+    mem: u64,
+}
+
+impl Tracer {
+    /// `read` with what it charged to the budget kept apart.
+    fn apart<T>(&mut self, host: &Host, read: impl FnOnce() -> T) -> T {
+        let budget = host.budget_cloned();
+        let used = || {
+            (
+                budget.get_cpu_insns_consumed().unwrap_or(0),
+                budget.get_mem_bytes_consumed().unwrap_or(0),
+            )
+        };
+        let (c, m) = used();
+        let out = read();
+        let (c2, m2) = used();
+        self.cpu += c2 - c;
+        self.mem += m2 - m;
+        out
+    }
+
+    /// The CPU so far, less what the reads charged.
+    fn now(&self, host: &Host) -> u64 {
+        host.budget_cloned().get_cpu_insns_consumed().unwrap_or(0) - self.cpu
+    }
+
+    fn event(&mut self, host: &Host, event: &TraceEvent) {
+        match event {
+            TraceEvent::EnvCall(name, args) => {
+                let args = self.apart(host, || args.iter().map(|a| value(host, a)).collect());
+                self.open.push((self.calls.len(), self.now(host)));
+                self.calls.push(HostCall {
+                    name,
+                    args,
+                    ret: String::new(),
+                    cpu: 0,
+                    depth: self.open.len() - 1,
+                });
+            }
+            TraceEvent::EnvRet(_, res) => {
+                let Some((i, start)) = self.open.pop() else {
+                    return;
+                };
+                self.calls[i].cpu = self.now(host) - start;
+                self.calls[i].ret = self.apart(host, || match res {
+                    Ok(v) => value(host, v),
+                    Err(e) => format!("[err] {:?}", e.error),
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A host call argument or return value as text. An object, which the host shows as a
+/// handle such as `Vec(obj#3)`, is read from the host and shown as its value.
+fn value(host: &Host, v: &dyn std::fmt::Debug) -> String {
+    let raw = format!("{v:?}");
+    let Some((name, rest)) = raw.split_once("(obj#") else {
+        return raw;
+    };
+    let Some(handle) = rest.strip_suffix(')').and_then(|n| n.parse::<u32>().ok()) else {
+        return raw;
+    };
+    let tag = match name {
+        "U64" => Tag::U64Object,
+        "I64" => Tag::I64Object,
+        "Timepoint" => Tag::TimepointObject,
+        "Duration" => Tag::DurationObject,
+        "U128" => Tag::U128Object,
+        "I128" => Tag::I128Object,
+        "U256" => Tag::U256Object,
+        "I256" => Tag::I256Object,
+        "Bytes" => Tag::BytesObject,
+        "String" => Tag::StringObject,
+        "Symbol" => Tag::SymbolObject,
+        "Vec" => Tag::VecObject,
+        "Map" => Tag::MapObject,
+        "Address" => Tag::AddressObject,
+        "MuxedAddress" => Tag::MuxedAddressObject,
+        _ => return raw,
+    };
+    let val = Object::from_handle_and_tag(handle, tag).to_val();
+    match ScVal::try_from_val(host, &val) {
+        Ok(v) => format!("{name}({})", show(&v)),
+        Err(_) => raw,
+    }
 }
 
 /// What one call touched: the entries in its footprint, the bytes it wrote, and every
@@ -206,15 +310,10 @@ pub(super) fn trace(
         });
     }
 
-    let trace = Rc::new(RefCell::new(Vec::new()));
-    let seen = trace.clone();
-    let hook: TraceHook = Rc::new(move |_, event| {
-        if let TraceEvent::EnvCall(name, args) = event {
-            seen.borrow_mut().push(HostCall {
-                name,
-                args: args.iter().map(|a| format!("{a:?}")).collect(),
-            });
-        }
+    let tracer = Rc::new(RefCell::new(Tracer::default()));
+    let seen = tracer.clone();
+    let hook: TraceHook = Rc::new(move |host, event| {
+        seen.borrow_mut().event(host, &event);
         Ok(())
     });
 
@@ -256,7 +355,7 @@ pub(super) fn trace(
         });
     }
 
-    let trace = trace.borrow().clone();
+    let trace = std::mem::take(&mut tracer.borrow_mut().calls);
     let mut calls = BTreeMap::new();
     for c in trace.iter().filter(|c| STORAGE_CALLS.contains(&c.name)) {
         // The storage class is the call's last argument, where it has one.

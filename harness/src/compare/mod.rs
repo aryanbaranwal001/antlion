@@ -114,7 +114,7 @@ impl Report {
                 "which ledger entries each call reads and writes, their sizes, and every storage host call it makes, run as the network runs it"
             }
             Report::Trace => {
-                "every host call each call makes, in order, with its arguments, counted and lined up side by side"
+                "every host call each call makes, in order, with its arguments, return value and cpu, counted and lined up side by side"
             }
             Report::Ttl => {
                 "how long each entry lives, the rent of the deploy and of each call, and what each side does once its entries expire"

@@ -9,6 +9,7 @@ use crate::wasm::{Contract, spec};
 const SIDE: usize = 7;
 const NAME: usize = 40;
 const NUM: usize = 6;
+const CPU: usize = 10;
 
 /// The longest argument shown in the text, in characters. JSON has them in full.
 const ARG: usize = 40;
@@ -24,9 +25,9 @@ type Side = Result<Run, String>;
 /// How one step of the two traces lines up.
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
-    /// The same host function with the same arguments on both sides.
+    /// The same host function with the same arguments and return value on both sides.
     Same(usize, usize),
-    /// The same host function with different arguments.
+    /// The same host function with other arguments or another return value.
     Args(usize, usize),
     SdkOnly(usize),
     SolangOnly(usize),
@@ -112,7 +113,7 @@ fn align(a: &[HostCall], b: &[HostCall]) -> Vec<Step> {
     let (mut i, mut j) = (0, 0);
     while i < n || j < m {
         if i < n && j < m && a[i].name == b[j].name {
-            steps.push(if a[i].args == b[j].args {
+            steps.push(if a[i].args == b[j].args && a[i].ret == b[j].ret {
                 Step::Same(i, j)
             } else {
                 Step::Args(i, j)
@@ -144,29 +145,33 @@ fn tally(steps: &[Step]) -> (usize, usize, usize, usize) {
     t
 }
 
-/// How many times each host function was called.
-fn counts(calls: &[HostCall]) -> BTreeMap<&'static str, usize> {
+/// How many times each host function was called, and the CPU those calls charged.
+fn counts(calls: &[HostCall]) -> BTreeMap<&'static str, (usize, u64)> {
     let mut c = BTreeMap::new();
     for call in calls {
-        *c.entry(call.name).or_insert(0) += 1;
+        let e = c.entry(call.name).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += call.cpu;
     }
     c
 }
 
-/// A host call on one line, each argument cut to `ARG` characters.
+/// The CPU of the host calls the contract made itself. A nested call is in its parent's.
+fn host_cpu(calls: &[HostCall]) -> u64 {
+    calls.iter().filter(|c| c.depth == 0).map(|c| c.cpu).sum()
+}
+
+/// A host call on one line, with what it returned, each value cut to `ARG` characters.
 fn render(c: &HostCall) -> String {
-    let args: Vec<String> = c
-        .args
-        .iter()
-        .map(|a| {
-            if a.chars().count() > ARG {
-                format!("{}…", a.chars().take(ARG).collect::<String>())
-            } else {
-                a.clone()
-            }
-        })
-        .collect();
-    format!("{}({})", c.name, args.join(", "))
+    let cut = |a: &String| {
+        if a.chars().count() > ARG {
+            format!("{}…", a.chars().take(ARG).collect::<String>())
+        } else {
+            a.clone()
+        }
+    };
+    let args: Vec<String> = c.args.iter().map(cut).collect();
+    format!("{}({}) -> {}", c.name, args.join(", "), cut(&c.ret))
 }
 
 pub fn text(name: &str, d: &Data) {
@@ -207,41 +212,58 @@ pub fn text(name: &str, d: &Data) {
             }
         };
 
-        // D.1: which host functions, and how many times.
+        // Which host functions, how many times, and what they cost.
         println!(
-            "{:<NAME$} {:>NUM$} {:>NUM$}",
-            "host function", "sdk", "solang"
+            "{:<NAME$} {:>NUM$} {:>NUM$} {:>CPU$} {:>CPU$}",
+            "host function", "sdk", "solang", "sdk cpu", "solang cpu"
         );
         let (ca, cb) = (counts(&a.calls), counts(&b.calls));
         let mut names: Vec<&str> = ca.keys().chain(cb.keys()).copied().collect();
         names.sort();
         names.dedup();
         for n in &names {
-            let get = |c: &BTreeMap<&str, usize>| c.get(n).copied().unwrap_or(0);
-            println!("{n:<NAME$} {:>NUM$} {:>NUM$}", get(&ca), get(&cb));
+            let get = |c: &BTreeMap<&str, (usize, u64)>| c.get(n).copied().unwrap_or((0, 0));
+            let (x, y) = (get(&ca), get(&cb));
+            println!(
+                "{n:<NAME$} {:>NUM$} {:>NUM$} {:>CPU$} {:>CPU$}",
+                x.0, y.0, x.1, y.1
+            );
         }
         println!(
-            "{:<NAME$} {:>NUM$} {:>NUM$}",
+            "{:<NAME$} {:>NUM$} {:>NUM$} {:>CPU$} {:>CPU$}",
             "total",
             a.calls.len(),
-            b.calls.len()
+            b.calls.len(),
+            host_cpu(&a.calls),
+            host_cpu(&b.calls)
         );
         println!("{:<NAME$} {:<NUM$} {}", "result", a.result, b.result);
         println!();
 
-        // D.2 and D.3: the two traces in order, lined up, with their arguments.
+        // The two traces in order, lined up, with the CPU of each call on each side.
         if !steps.is_empty() {
+            println!(
+                "     {:<SIDE$} {:>CPU$} {:>CPU$}  host call",
+                "side", "sdk cpu", "solang cpu"
+            );
+            let line = |mark: &str, side: &str, s: Option<&HostCall>, l: Option<&HostCall>| {
+                let cpu = |c: Option<&HostCall>| c.map_or(String::new(), |c| c.cpu.to_string());
+                let call = s.or(l).map_or(String::new(), render);
+                println!(
+                    "  {mark}  {side:<SIDE$} {:>CPU$} {:>CPU$}  {call}",
+                    cpu(s),
+                    cpu(l)
+                );
+            };
             for step in steps {
                 match *step {
-                    Step::Same(i, _) => println!("  =  {:<SIDE$} {}", "both", render(&a.calls[i])),
+                    Step::Same(i, j) => line("=", "both", Some(&a.calls[i]), Some(&b.calls[j])),
                     Step::Args(i, j) => {
-                        println!("  ~  {:<SIDE$} {}", "sdk", render(&a.calls[i]));
-                        println!("     {:<SIDE$} {}", "solang", render(&b.calls[j]));
+                        line("~", "sdk", Some(&a.calls[i]), None);
+                        line(" ", "solang", None, Some(&b.calls[j]));
                     }
-                    Step::SdkOnly(i) => println!("  -  {:<SIDE$} {}", "sdk", render(&a.calls[i])),
-                    Step::SolangOnly(j) => {
-                        println!("  +  {:<SIDE$} {}", "solang", render(&b.calls[j]))
-                    }
+                    Step::SdkOnly(i) => line("-", "sdk", Some(&a.calls[i]), None),
+                    Step::SolangOnly(j) => line("+", "solang", None, Some(&b.calls[j])),
                 }
             }
             println!();
@@ -258,8 +280,8 @@ pub fn text(name: &str, d: &Data) {
     }
 
     if super::notes() {
-        println!("note: = same, ~ other arguments, - sdk only, + solang only");
-        println!("note: obj#N is a handle, so equal objects can have different numbers");
+        println!("note: = same, ~ other arguments or return value, - sdk only, + solang only");
+        println!("note: cpu is in instructions, with the host calls nested in it");
         println!();
     }
 }
@@ -267,7 +289,15 @@ pub fn text(name: &str, d: &Data) {
 pub fn json(d: &Data) -> Value {
     let calls = |c: &[HostCall]| -> Vec<Value> {
         c.iter()
-            .map(|c| json!({ "name": c.name, "args": c.args }))
+            .map(|c| {
+                json!({
+                    "name": c.name,
+                    "args": c.args,
+                    "returned": c.ret,
+                    "cpu": c.cpu,
+                    "depth": c.depth,
+                })
+            })
             .collect()
     };
     let side = |x: &Side| match x {
@@ -301,15 +331,25 @@ pub fn json(d: &Data) -> Value {
                     let counts: serde_json::Map<String, Value> = names
                         .iter()
                         .map(|n| {
-                            let get = |c: &BTreeMap<&str, usize>| c.get(n).copied().unwrap_or(0);
+                            let get = |c: &BTreeMap<&str, (usize, u64)>| {
+                                c.get(n).copied().unwrap_or((0, 0))
+                            };
+                            let (x, y) = (get(&ca), get(&cb));
                             (
                                 n.to_string(),
-                                json!({ "sdk": get(&ca), "solang": get(&cb) }),
+                                json!({
+                                    "sdk": x.0,
+                                    "solang": y.0,
+                                    "sdk_cpu": x.1,
+                                    "solang_cpu": y.1,
+                                }),
                             )
                         })
                         .collect();
                     let (same, args, so, lo) = tally(steps);
                     v["counts"] = json!(counts);
+                    v["host_cpu"] =
+                        json!({ "sdk": host_cpu(&a.calls), "solang": host_cpu(&b.calls) });
                     v["order"] = json!({
                         "same": same,
                         "other_args": args,
