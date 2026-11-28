@@ -542,6 +542,26 @@ value. A `get` after a `has` is not, because a `get` of an entry that is not the
 solang  read again  instance False: 2 times
 ```
 
+A function with an integer or list argument is also run as the stored data grows. It gets
+one deploy on each side and is called at every size `n` from 0 to 64 in order, as in
+`scaling`, so each call sees what the calls before it wrote. At `n` = 1, 4, 16 and 64, the
+call is first run as the network runs it. The table gives the bytes it wrote (`bytes`) and
+the size of the largest entry it left (`largest`), on each side:
+
+```
+n         sdk bytes    sdk largest   solang bytes solang largest
+1               188            188            180            180
+64             2708           2708           1188           1188
+
+largest entry per n: sdk +40 bytes, solang +16 bytes; sdk reaches the 65536 byte limit near n = 1635; solang reaches the 65536 byte limit near n = 4086
+```
+
+The last line gives how many bytes the largest entry grows by for each step of `n`, from
+16 to 64. If it grows, the line also gives the `n` at which it reaches 65536 bytes, the
+largest contract data entry that mainnet accepts. Past that size, every write to the entry
+fails. A function that writes nothing at any size on either side, such as a getter, has no
+table.
+
 ### trace
 
 Every host call that each call makes, in order, with its arguments, what it returned and

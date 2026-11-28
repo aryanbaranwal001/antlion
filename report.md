@@ -623,9 +623,13 @@ These were not covered. They are gaps that need more work.
   module (F16), and the cached case that every later call pays, but not the two together in
   one call.
 
-- **The ledger entry size limit is not measured.** A Solidity mapping is one entry, and so
-  is a Rust mapping in instance storage (F6, F17), so both are bounded by the maximum size
-  of one entry. No pair grows a mapping far enough to reach it.
+- **The ledger entry size limit is projected, not reached.** A Solidity mapping is one
+  entry, and so is a Rust mapping in instance storage (F6, F17), so both are bounded by the
+  maximum size of one entry, 65536 bytes on mainnet. `access` measures how the largest entry
+  grows from n = 16 to 64 and projects the size at which it reaches that limit. In
+  `mapping`, `put` grows the entry by 40 bytes per key on the sdk side and by 16 on the
+  solang side, so the limit is near 1635 and 4086 keys. No pair grows a mapping far enough
+  to reach it for real.
 
 - **F2's slot counts cover only the variables in `slots`.** Mappings of structs, arrays of
   structs and structs holding arrays were not tested.

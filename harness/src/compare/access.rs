@@ -3,7 +3,8 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use soroban_env_host::{
-    Host, HostError, ModuleCache, Object, Tag, TraceEvent, TraceHook, TryFromVal, Val,
+    AddressObject, Host, HostError, ModuleCache, Object, Tag, TraceEvent, TraceHook, TryFromVal,
+    Val,
     budget::Budget,
     e2e_invoke::{
         self, RecordingInvocationAuthMode, RecordingInvocationAuthParams, TtlLedgerEntryMeta,
@@ -11,7 +12,7 @@ use soroban_env_host::{
     storage::{EntryWithLiveUntil, SnapshotSource},
     testutils::generate_account_id,
     xdr::{
-        ContractDataDurability, DecoratedSignature, HostFunction, InvokeContractArgs,
+        AccountId, ContractDataDurability, DecoratedSignature, HostFunction, InvokeContractArgs,
         InvokeHostFunctionOp, LedgerKey, Limits, Memo, MuxedAccount, Operation, OperationBody,
         Preconditions, PublicKey, ReadXdr, ScAddress, ScSpecTypeDef, ScSymbol, ScVal,
         SequenceNumber, Signature, SignatureHint, SorobanResourcesExtV0, SorobanTransactionData,
@@ -20,7 +21,7 @@ use soroban_env_host::{
     },
 };
 
-use super::call::{Setup, deploy};
+use super::call::{Setup, call, deploy};
 use super::fees;
 use super::ledger::show;
 use crate::wasm::{Contract, spec};
@@ -188,6 +189,19 @@ pub(super) struct Access {
 
 type Side = Result<Box<Access>, String>;
 
+/// The sizes the footprint is measured at as the stored data grows.
+const GROW: [u32; 4] = [1, 4, 16, 64];
+
+/// The largest contract data entry mainnet accepts, in bytes.
+const ENTRY_LIMIT: u32 = 65_536;
+
+/// One measure of the growth run: the bytes the call wrote and the size of the largest
+/// entry it left, or the call's error.
+type Point = Result<(u32, u32), String>;
+
+/// One side's growth run, a point for each size in `GROW`, or why its deploy failed.
+type Growth = Result<Vec<Point>, String>;
+
 enum Item {
     Unsupported(String),
     Traced {
@@ -195,6 +209,8 @@ enum Item {
         sig: String,
         sdk: Side,
         solang: Side,
+        /// `None` when no argument can carry a size.
+        growth: Option<(Growth, Growth)>,
     },
 }
 
@@ -224,11 +240,16 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
                     .map(Box::new)
                     .map_err(|e| super::one_line(&format!("{e:?}")))
             };
+            let growth = spec::sizable(&f.inputs).then(|| {
+                let grow = |wasm| grow(wasm, iface, &f.name, &f.inputs);
+                (grow(sw), grow(lw))
+            });
             Item::Traced {
                 name: f.name.clone(),
                 sig: spec::sig(f),
                 sdk: side(sw),
                 solang: side(lw),
+                growth,
             }
         })
         .collect();
@@ -262,16 +283,68 @@ pub(super) fn trace(
         authed: false,
     };
     let (host, contract) = deploy(wasm, setup)?;
-    let ledger_info = host.with_ledger_info(|li| Ok(li.clone()))?;
     let source = generate_account_id(&host);
+    let args = spec::build_args(&host, account(&host, &source)?, iface, inputs, kind)?;
+    enforce(&host, contract, &source, func, &args)
+}
 
-    let ScVal::Address(contract_address) = ScVal::try_from_val(&host, &contract.to_val())? else {
+/// Deploy `wasm` once and call `func` at every size from 0 to 64 in order, as `scaling`
+/// does, so each call sees what the calls before it wrote. At each size in `GROW`, the call
+/// is first run as the network runs it, to measure what it writes.
+fn grow(wasm: &[u8], iface: &spec::Interface, func: &str, inputs: &[ScSpecTypeDef]) -> Growth {
+    let text = |e: HostError| super::one_line(&format!("{e:?}"));
+    let setup = Setup {
+        cached: false,
+        authed: true,
+    };
+    let (host, contract) = deploy(wasm, setup).map_err(text)?;
+    let source = generate_account_id(&host);
+    let addr = account(&host, &source).map_err(text)?;
+    let mut out = Vec::new();
+    for n in 0..=GROW[GROW.len() - 1] {
+        let args = spec::build_sized(&host, addr, iface, inputs, n).map_err(text)?;
+        if GROW.contains(&n) {
+            out.push(match enforce(&host, contract, &source, func, &args) {
+                Ok(a) if a.result.starts_with("[err]") => Err(a.result),
+                Ok(a) => {
+                    let largest = a.writes.iter().filter_map(|w| w.after).max().unwrap_or(0);
+                    Ok((a.write_bytes, largest))
+                }
+                Err(e) => Err(text(e)),
+            });
+        }
+        host.budget_cloned().reset().map_err(text)?;
+        let args = |_: &Host, _| Ok(args.clone());
+        // A call that fails leaves nothing behind, so the next size starts from the same data.
+        let _ = call(&host, contract, func, args);
+    }
+    Ok(out)
+}
+
+/// `source` as a `Val` of `host`.
+fn account(host: &Host, source: &AccountId) -> Result<Val, HostError> {
+    Ok(Val::try_from_val(
+        host,
+        &ScVal::Address(ScAddress::Account(source.clone())),
+    )?)
+}
+
+/// Run `func` with `args` as the network does, against the ledger `host` holds now, with
+/// `source` as the transaction's source account. `host` itself is not changed.
+fn enforce(
+    host: &Host,
+    contract: AddressObject,
+    source: &AccountId,
+    func: &str,
+    args: &[Val],
+) -> Result<Access, HostError> {
+    let ledger_info = host.with_ledger_info(|li| Ok(li.clone()))?;
+    let ScVal::Address(contract_address) = ScVal::try_from_val(host, &contract.to_val())? else {
         unreachable!("[err] a contract address is an address");
     };
-    let source_val = Val::try_from_val(&host, &ScVal::Address(ScAddress::Account(source.clone())))?;
-    let args = spec::build_args(&host, source_val, iface, inputs, kind)?
+    let args = args
         .iter()
-        .map(|v| ScVal::try_from_val(&host, v))
+        .map(|v| ScVal::try_from_val(host, v))
         .collect::<Result<Vec<_>, _>>()?;
 
     let snapshot = Snapshot(
@@ -293,7 +366,7 @@ pub(super) fn trace(
         &Budget::default(),
         false,
         &host_fn,
-        &source,
+        source,
         RecordingInvocationAuthMode::Recording(RecordingInvocationAuthParams::new(true, false)),
         ledger_info.clone(),
         snapshot.clone(),
@@ -334,8 +407,8 @@ pub(super) fn trace(
 
     // The network keeps every live contract parsed (CAP-0065), so the enforced run gets
     // the module from a cache, parsed outside its budget.
-    let cache = ModuleCache::new(&host)?;
-    cache.add_stored_contracts(&host)?;
+    let cache = ModuleCache::new(host)?;
+    cache.add_stored_contracts(host)?;
 
     let auth = recorded
         .auth
@@ -538,14 +611,18 @@ pub fn text(name: &str, d: &Data) {
     }
 
     for item in &d.items {
-        let (sig, s, l) = match item {
+        let (sig, s, l, growth) = match item {
             Item::Unsupported(sig) => {
                 println!("[skip] {sig}: unsupported arg types");
                 continue;
             }
             Item::Traced {
-                sig, sdk, solang, ..
-            } => (sig, sdk, solang),
+                sig,
+                sdk,
+                solang,
+                growth,
+                ..
+            } => (sig, sdk, solang, growth),
         };
 
         println!("{sig}\n");
@@ -572,6 +649,9 @@ pub fn text(name: &str, d: &Data) {
         print_writes(sa, la);
         print_calls(sa, la);
         print_repeats(sa, la);
+        if let Some((gs, gl)) = growth {
+            print_growth(gs, gl);
+        }
     }
 
     if super::notes() {
@@ -615,12 +695,34 @@ pub fn json(d: &Data) -> Value {
                 sig,
                 sdk,
                 solang,
-            } => functions.push(json!({
-                "function": name,
-                "signature": sig,
-                "sdk": side(sdk),
-                "solang": side(solang),
-            })),
+                growth,
+            } => {
+                let mut v = json!({
+                    "function": name,
+                    "signature": sig,
+                    "sdk": side(sdk),
+                    "solang": side(solang),
+                });
+                if let Some((gs, gl)) = growth {
+                    let g = |g: &Growth| match g {
+                        Ok(points) => json!({
+                            "points": GROW.iter().zip(points).map(|(n, p)| match p {
+                                Ok((bytes, largest)) => json!({
+                                    "n": n,
+                                    "write_bytes": bytes,
+                                    "largest_entry": largest,
+                                }),
+                                Err(e) => json!({ "n": n, "err": e }),
+                            }).collect::<Vec<_>>(),
+                            "bytes_per_n": slope(points),
+                            "limit_at": limit_at(points),
+                        }),
+                        Err(e) => json!({ "err": e }),
+                    };
+                    v["growth"] = json!({ "sdk": g(gs), "solang": g(gl), "limit": ENTRY_LIMIT });
+                }
+                functions.push(v);
+            }
         }
     }
 
@@ -726,4 +828,74 @@ fn print_repeats(sdk: Option<&Access>, solang: Option<&Access>) {
     if !lines.is_empty() {
         println!("{}\n", lines.join("\n"));
     }
+}
+
+/// How many bytes the largest entry grows by for each step of `n`, from 16 to 64.
+fn slope(points: &[Point]) -> Option<f64> {
+    let at = |n: u32| {
+        let i = GROW.iter().position(|&x| x == n)?;
+        points[i].as_ref().ok().map(|p| p.1 as f64)
+    };
+    Some((at(64)? - at(16)?) / 48.0)
+}
+
+/// The size `n` at which the largest entry reaches `ENTRY_LIMIT`, if it keeps growing at
+/// its `slope`.
+fn limit_at(points: &[Point]) -> Option<u64> {
+    let s = slope(points).filter(|s| *s > 0.0)?;
+    let last = points.last()?.as_ref().ok()?.1 as f64;
+    Some(64 + ((ENTRY_LIMIT as f64 - last) / s).ceil().max(0.0) as u64)
+}
+
+/// The bytes written and the largest entry at each size, on one deploy as the data grows.
+fn print_growth(sdk: &Growth, solang: &Growth) {
+    // A call that writes nothing at any size on either side, such as a getter, is left out.
+    let wrote = |g: &Growth| match g {
+        Ok(points) => points.iter().any(|p| !matches!(p, Ok((0, _)))),
+        Err(_) => true,
+    };
+    if !wrote(sdk) && !wrote(solang) {
+        return;
+    }
+    println!("as n and the stored data grow: one deploy, called at every n from 0 to 64\n");
+    for (side, g) in [("sdk", sdk), ("solang", solang)] {
+        if let Err(e) = g {
+            println!("{side:<SIDE$} [err] {e}");
+        }
+    }
+    let (Ok(a), Ok(b)) = (sdk, solang) else {
+        println!();
+        return;
+    };
+    const W: usize = 14;
+    println!(
+        "{:<4} {:>W$} {:>W$} {:>W$} {:>W$}",
+        "n", "sdk bytes", "sdk largest", "solang bytes", "solang largest"
+    );
+    let cell = |p: &Point, f: fn(&(u32, u32)) -> u32| match p {
+        Ok(p) => f(p).to_string(),
+        Err(_) => "err".to_string(),
+    };
+    for ((n, x), y) in GROW.iter().zip(a).zip(b) {
+        println!(
+            "{n:<4} {:>W$} {:>W$} {:>W$} {:>W$}",
+            cell(x, |p| p.0),
+            cell(x, |p| p.1),
+            cell(y, |p| p.0),
+            cell(y, |p| p.1)
+        );
+    }
+    let per = |p: &[Point]| match slope(p) {
+        Some(s) => format!("{} bytes", super::signed(s.round() as i64)),
+        None => "n/a".to_string(),
+    };
+    let mut line = format!("\nlargest entry per n: sdk {}, solang {}", per(a), per(b));
+    for (side, p) in [("sdk", a), ("solang", b)] {
+        if let Some(n) = limit_at(p) {
+            line.push_str(&format!(
+                "; {side} reaches the {ENTRY_LIMIT} byte limit near n = {n}"
+            ));
+        }
+    }
+    println!("{line}\n");
 }

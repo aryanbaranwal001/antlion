@@ -112,7 +112,7 @@ impl Report {
             Report::Scaling => "how the cost of each function grows with its size, 1 to 64",
             Report::Ledger => "what each function leaves in storage: class, key and value",
             Report::Access => {
-                "which ledger entries each call reads and writes, their sizes, every storage host call it makes, its cpu and its fee in stroops, run as the network runs it"
+                "which ledger entries each call reads and writes, their sizes, every storage host call it makes, its cpu and its fee in stroops, run as the network runs it, and how its largest entry grows with n"
             }
             Report::Trace => {
                 "every host call each call makes, in order, with its arguments, return value and cpu, counted and lined up side by side, also at each input where a side fails"
