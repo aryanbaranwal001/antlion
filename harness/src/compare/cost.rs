@@ -5,6 +5,7 @@ use soroban_env_host::{
     xdr::{ContractCostType, ScSpecTypeDef},
 };
 
+use super::access;
 use super::call::{Cost, Setup, TypeCost, charged, deploy, trackers};
 use crate::cli::Mode;
 use crate::wasm::{Contract, spec};
@@ -46,6 +47,10 @@ struct Fail {
     solang: Outcome,
 }
 
+/// One side's call run as the network runs it, by `access`: its CPU and memory, and
+/// whether the call failed, or why the run failed.
+type Network = Result<(u64, u64, bool), String>;
+
 /// One function's measurement, or a function skipped for its argument types.
 enum Item {
     Unsupported(String),
@@ -55,6 +60,7 @@ enum Item {
         sdk: Side,
         solang: Side,
         fails: Vec<Fail>,
+        network: Box<(Network, Network)>,
     },
 }
 
@@ -122,12 +128,18 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
                         })
                         .filter(|x| !(ok(&x.sdk) && ok(&x.solang)))
                         .collect();
+                    let network = |wasm| {
+                        access::trace(wasm, iface, &f.name, &f.inputs, spec::Inputs::Small)
+                            .map(|a| (a.cpu, a.mem, a.result.starts_with("[err]")))
+                            .map_err(text)
+                    };
                     Item::Measured {
                         name: f.name.clone(),
                         sig: spec::sig(f),
                         sdk: run(sw),
                         solang: run(lw),
                         fails,
+                        network: Box::new((network(sw), network(lw))),
                     }
                 })
                 .collect()
@@ -237,15 +249,20 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
     }
 
     let mut unsteady = Vec::new();
+    let mut drift = Vec::new();
     for item in &d.items {
-        let (sig, s, l) = match item {
+        let (sig, s, l, (ns, nl)) = match item {
             Item::Unsupported(sig) => {
                 println!("[skip] {sig} — unsupported arg types");
                 continue;
             }
             Item::Measured {
-                sig, sdk, solang, ..
-            } => (sig, sdk, solang),
+                sig,
+                sdk,
+                solang,
+                network,
+                ..
+            } => (sig, sdk, solang, &**network),
         };
 
         println!("{sig}\n");
@@ -260,6 +277,7 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
             }
         }
 
+        let ran = s.failed.is_none() && l.failed.is_none();
         if let (Ok(s), Ok(l)) = (&s.cost, &l.cost) {
             header();
             metric_row("cpu insns", s.cpu, l.cpu);
@@ -272,8 +290,27 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
                 );
             }
             metric_row("mem bytes", s.mem, l.mem);
+            if let (Ok(a), Ok(b)) = (ns, nl) {
+                metric_row("network cpu", a.0, b.0);
+                metric_row("network mem", a.1, b.1);
+                // The network run does more work, the same on both sides, so only a gap
+                // that moves is a sign that `cost` is not a good model of it.
+                let (gap, net) = (s.cpu as i64 - l.cpu as i64, a.0 as i64 - b.0 as i64);
+                if ran && !a.2 && !b.2 && (net - gap).unsigned_abs() > a.0.max(b.0) / 100 {
+                    drift.push(format!(
+                        "{sig}: the cpu gap is {} here and {} on the network",
+                        super::signed(gap),
+                        super::signed(net)
+                    ));
+                }
+            }
             if mode == Mode::Detail {
                 types(s, l);
+            }
+        }
+        for (side, n) in [("sdk", ns), ("solang", nl)] {
+            if let Err(e) = n {
+                println!("[err] {side} network run failed: {}", super::one_line(e));
             }
         }
         for (side, x) in [("sdk", s), ("solang", l)] {
@@ -292,7 +329,10 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
     for u in &unsteady {
         println!("[warn] {u}: the cost was not the same in all {RUNS} runs");
     }
-    if super::notes() || !unsteady.is_empty() {
+    for x in &drift {
+        println!("[warn] {x}");
+    }
+    if super::notes() || !unsteady.is_empty() || !drift.is_empty() {
         println!();
     }
 }
@@ -447,6 +487,7 @@ pub fn json(d: &Data) -> Value {
                 sdk,
                 solang,
                 fails,
+                network,
             } => {
                 let mut v = json!({
                     "function": name,
@@ -459,6 +500,11 @@ pub fn json(d: &Data) -> Value {
                         "solang": outcome(&f.solang),
                     })).collect::<Vec<_>>(),
                 });
+                let net = |n: &Network| match n {
+                    Ok((cpu, mem, failed)) => json!({ "cpu": cpu, "mem": mem, "failed": failed }),
+                    Err(e) => err(e),
+                };
+                v["network"] = json!({ "sdk": net(&network.0), "solang": net(&network.1) });
                 if let (Ok(s), Ok(l)) = (&sdk.cost, &solang.cost) {
                     v["diff"] = json!({
                         "cpu": s.cpu as i64 - l.cpu as i64,

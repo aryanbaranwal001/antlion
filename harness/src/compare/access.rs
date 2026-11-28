@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use soroban_env_host::{
-    Host, HostError, Object, Tag, TraceEvent, TraceHook, TryFromVal, Val,
+    Host, HostError, ModuleCache, Object, Tag, TraceEvent, TraceHook, TryFromVal, Val,
     budget::Budget,
     e2e_invoke::{
         self, RecordingInvocationAuthMode, RecordingInvocationAuthParams, TtlLedgerEntryMeta,
@@ -11,18 +11,25 @@ use soroban_env_host::{
     storage::{EntryWithLiveUntil, SnapshotSource},
     testutils::generate_account_id,
     xdr::{
-        ContractDataDurability, HostFunction, InvokeContractArgs, LedgerKey, Limits, ReadXdr,
-        ScAddress, ScSpecTypeDef, ScSymbol, ScVal, WriteXdr,
+        ContractDataDurability, DecoratedSignature, HostFunction, InvokeContractArgs,
+        InvokeHostFunctionOp, LedgerKey, Limits, Memo, MuxedAccount, Operation, OperationBody,
+        Preconditions, PublicKey, ReadXdr, ScAddress, ScSpecTypeDef, ScSymbol, ScVal,
+        SequenceNumber, Signature, SignatureHint, SorobanResourcesExtV0, SorobanTransactionData,
+        SorobanTransactionDataExt, Transaction, TransactionEnvelope, TransactionExt,
+        TransactionV1Envelope, WriteXdr,
     },
 };
 
 use super::call::{Setup, deploy};
+use super::fees;
 use super::ledger::show;
 use crate::wasm::{Contract, spec};
 
 const SIDE: usize = 7;
 const NUM: usize = 6;
 const CLASS: usize = 10;
+const CPU: usize = 9;
+const FEE: usize = 7;
 
 /// The host functions that read or write contract storage, as the trace names them.
 const STORAGE_CALLS: [&str; 9] = [
@@ -172,6 +179,11 @@ pub(super) struct Access {
     pub(super) trace: Vec<HostCall>,
     /// Each entry read again with no write to it between, and how many extra reads.
     repeats: Vec<(String, usize)>,
+    /// What the enforced run charged to its budget: CPU instructions and memory bytes.
+    pub(super) cpu: u64,
+    pub(super) mem: u64,
+    /// What the network would charge for the call, in stroops.
+    fee: fees::Fee,
 }
 
 type Side = Result<Box<Access>, String>;
@@ -320,6 +332,11 @@ pub(super) fn trace(
         Ok(())
     });
 
+    // The network keeps every live contract parsed (CAP-0065), so the enforced run gets
+    // the module from a cache, parsed outside its budget.
+    let cache = ModuleCache::new(&host)?;
+    cache.add_stored_contracts(&host)?;
+
     let auth = recorded
         .auth
         .iter()
@@ -333,12 +350,12 @@ pub(super) fn trace(
         &recorded.restored_rw_entry_indices,
         source.to_xdr(Limits::none())?,
         auth.into_iter(),
-        ledger_info,
+        ledger_info.clone(),
         entries.into_iter(),
         vec![0; 32],
         &mut Vec::new(),
         Some(hook),
-        None,
+        Some(cache),
     )?;
 
     let result = match &out.encoded_invoke_result {
@@ -373,8 +390,77 @@ pub(super) fn trace(
         };
         *calls.entry(label).or_insert(0) += 1;
     }
+    let restored = &recorded.restored_rw_entry_indices;
+    let tx = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx: Transaction {
+            source_account: match &source.0 {
+                PublicKey::PublicKeyTypeEd25519(k) => MuxedAccount::Ed25519(k.clone()),
+            },
+            fee: 0,
+            seq_num: SequenceNumber(0),
+            cond: Preconditions::None,
+            memo: Memo::None,
+            operations: vec![Operation {
+                source_account: None,
+                body: OperationBody::InvokeHostFunction(InvokeHostFunctionOp {
+                    host_function: host_fn.clone(),
+                    auth: recorded.auth.clone().try_into()?,
+                }),
+            }]
+            .try_into()?,
+            ext: TransactionExt::V1(SorobanTransactionData {
+                ext: if restored.is_empty() {
+                    SorobanTransactionDataExt::V0
+                } else {
+                    SorobanTransactionDataExt::V1(SorobanResourcesExtV0 {
+                        archived_soroban_entries: restored.clone().try_into()?,
+                    })
+                },
+                resources: recorded.resources.clone(),
+                resource_fee: 0,
+            }),
+        },
+        signatures: vec![DecoratedSignature {
+            hint: SignatureHint([0; 4]),
+            signature: Signature(vec![0; 64].try_into()?),
+        }]
+        .try_into()?,
+    });
     let repeats = repeats(&trace);
+    let (cpu, mem) = {
+        let t = tracer.borrow();
+        (
+            budget.get_cpu_insns_consumed()? - t.cpu,
+            budget.get_mem_bytes_consumed()? - t.mem,
+        )
+    };
+    // An entry that lives in memory, as all live contract data and code does, is no disk
+    // read; a classic entry, such as an account, and a restored entry are.
+    let classic = keys
+        .iter()
+        .filter(|k| !matches!(k, LedgerKey::ContractData(_) | LedgerKey::ContractCode(_)))
+        .count();
+    let fee = fees::fee(
+        &fees::TransactionResources {
+            instructions: cpu.try_into().unwrap_or(u32::MAX),
+            disk_read_entries: (classic + restored.len()) as u32,
+            write_entries: footprint.read_write.len() as u32,
+            disk_read_bytes: recorded.resources.disk_read_bytes,
+            write_bytes: recorded.resources.write_bytes,
+            contract_events_size_bytes: out
+                .encoded_contract_events
+                .iter()
+                .map(|e| e.len() as u32)
+                .sum(),
+            transaction_size_bytes: tx.to_xdr(Limits::none())?.len() as u32,
+        },
+        &e2e_invoke::extract_rent_changes(&out.ledger_changes),
+        ledger_info.sequence_number,
+    );
     Ok(Access {
+        cpu,
+        mem,
+        fee,
         repeats,
         result,
         read_only: footprint.read_only.len(),
@@ -464,14 +550,19 @@ pub fn text(name: &str, d: &Data) {
 
         println!("{sig}\n");
         println!(
-            "{:<SIDE$} {:>NUM$} {:>NUM$} {:>NUM$}  result",
-            "side", "read", "write", "bytes"
+            "{:<SIDE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>CPU$} {:>FEE$}  result",
+            "side", "read", "write", "bytes", "cpu", "fee"
         );
         for (side, x) in [("sdk", s), ("solang", l)] {
             match x {
                 Ok(a) => println!(
-                    "{side:<SIDE$} {:>NUM$} {:>NUM$} {:>NUM$}  {}",
-                    a.read_only, a.read_write, a.write_bytes, a.result
+                    "{side:<SIDE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>CPU$} {:>FEE$}  {}",
+                    a.read_only,
+                    a.read_write,
+                    a.write_bytes,
+                    a.cpu,
+                    a.fee.total(),
+                    a.result
                 ),
                 Err(e) => println!("{side:<SIDE$} [err] {e}"),
             }
@@ -485,6 +576,10 @@ pub fn text(name: &str, d: &Data) {
 
     if super::notes() {
         println!("note: read and write are ledger entries, bytes are the bytes written");
+        println!(
+            "note: fee is the resource fee in stroops at the mainnet settings of ledger {}",
+            fees::LEDGER
+        );
         println!();
     }
 }
@@ -496,6 +591,9 @@ pub fn json(d: &Data) -> Value {
             "read_only": a.read_only,
             "read_write": a.read_write,
             "write_bytes": a.write_bytes,
+            "cpu": a.cpu,
+            "mem": a.mem,
+            "fee": a.fee.json(),
             "writes": a.writes.iter().map(|w| json!({
                 "entry": w.entry,
                 "before": w.before,

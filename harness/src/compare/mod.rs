@@ -7,6 +7,7 @@ mod access;
 mod call;
 mod cost;
 mod events;
+mod fees;
 mod functions;
 mod imports;
 mod interface;
@@ -106,12 +107,12 @@ impl Report {
             }
             Report::Returns => "what each function answers, side by side",
             Report::Cost => {
-                "metered cost of calling each function, module cached as on chain, split into instantiate and run, each call measured 3 times, and the cost to fail of every call that fails at any input"
+                "metered cost of calling each function, module cached as on chain, split into instantiate and run, each call measured 3 times and checked against the network run, and the cost to fail of every call that fails at any input"
             }
             Report::Scaling => "how the cost of each function grows with its size, 1 to 64",
             Report::Ledger => "what each function leaves in storage: class, key and value",
             Report::Access => {
-                "which ledger entries each call reads and writes, their sizes, and every storage host call it makes, run as the network runs it"
+                "which ledger entries each call reads and writes, their sizes, every storage host call it makes, its cpu and its fee in stroops, run as the network runs it"
             }
             Report::Trace => {
                 "every host call each call makes, in order, with its arguments, return value and cpu, counted and lined up side by side, also at each input where a side fails"

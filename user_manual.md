@@ -421,6 +421,14 @@ Its cpu is always the call's `cpu insns`. Its memory is the same as `mem bytes`,
 memory is given back in the middle of the call and more is charged after it, for example
 after a call into another contract returns. No pair in `contracts/` does that.
 
+Last, `network cpu` and `network mem` are the same call run as the network runs it: the
+run that `access` makes, in enforcing mode with a footprint. It does more work than the
+call alone, such as reading the footprint entries from XDR and writing the changes back.
+That work is mostly the same on both sides, so the two gaps (sdk minus solang) are about
+the same. When they differ by more than 1% of the network cpu, and every call answered,
+a `[warn]` line at the end names the function with both gaps. Then `cost` is not a good
+model of that call, and the network numbers are the real ones.
+
 A call that fails is measured too: the host charges for the work done up to the failure.
 Its block starts with `[err] ... call failed`, its error code, and the table below is its
 cost to fail. At the end, a **cost to fail** table lists every call that failed on one
@@ -490,7 +498,28 @@ The first table has one row per side:
 | `read` | ledger entries the call only reads, including the contract code and instance |
 | `write` | ledger entries the call writes |
 | `bytes` | the bytes it writes, which the network charges for |
+| `cpu` | the CPU instructions of the enforced run, as the network meters it |
+| `fee` | the resource fee of the call, in stroops (the smallest unit of XLM) |
 | `result` | what the call returned, or its error |
+
+The enforced run gets the module from a module cache, as the network keeps every live
+contract parsed, so `cpu` does not include the parse.
+
+The `fee` is what the network charges for all of the call's resources together: CPU, the
+entries and bytes read and written, the contract events, the size of the transaction and
+its history, and the rent of each entry the call created, grew or extended. A side can
+use less CPU and more write bytes, so only the fee says which side a user pays less on.
+Memory is not in the fee. antlion computes it with the host's own fee functions, at the
+mainnet fee settings read at ledger 65737960 with `stellar network settings`. The
+transaction size is that of a real transaction envelope with the call, its
+authorizations, its footprint and one signature. Some limits apply:
+
+- The rent is for the TTLs of the test ledger, so it is far below the rent of a new entry
+  on mainnet, which must live at least 2073600 ledgers.
+- The inclusion fee, which every transaction also pays, is not in it.
+
+The JSON splits the fee into `resources`, `events` (the part the network refunds when it
+is not used) and `rent`.
 
 Then come the entries the call wrote, with each entry's size before and after, in bytes.
 An entry with the same name on both sides, such as the instance entry, is one row of the
