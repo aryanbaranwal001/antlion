@@ -208,7 +208,7 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
                 return Item::Unsupported(spec::sig(f));
             }
             let side = |wasm| {
-                trace(wasm, iface, &f.name, &f.inputs)
+                trace(wasm, iface, &f.name, &f.inputs, spec::Inputs::Small)
                     .map(Box::new)
                     .map_err(|e| super::one_line(&format!("{e:?}")))
             };
@@ -236,13 +236,14 @@ impl SnapshotSource for Snapshot {
     }
 }
 
-/// Run `func` once on a fresh deploy of `wasm` as the network does, recorded first and then
-/// enforced, and trace every host call of the enforced run.
+/// Run `func` once on a fresh deploy of `wasm` with `kind` arguments as the network does,
+/// recorded first and then enforced, and trace every host call of the enforced run.
 pub(super) fn trace(
     wasm: &[u8],
     iface: &spec::Interface,
     func: &str,
     inputs: &[ScSpecTypeDef],
+    kind: spec::Inputs,
 ) -> Result<Access, HostError> {
     let setup = Setup {
         cached: false,
@@ -256,7 +257,7 @@ pub(super) fn trace(
         unreachable!("[err] a contract address is an address");
     };
     let source_val = Val::try_from_val(&host, &ScVal::Address(ScAddress::Account(source.clone())))?;
-    let args = spec::build_args(&host, source_val, iface, inputs, spec::Inputs::Small)?
+    let args = spec::build_args(&host, source_val, iface, inputs, kind)?
         .iter()
         .map(|v| ScVal::try_from_val(&host, v))
         .collect::<Result<Vec<_>, _>>()?;

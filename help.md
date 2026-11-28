@@ -52,7 +52,8 @@ REPORTS
     access      which ledger entries each call reads and writes, their sizes, and
                 every storage host call it makes, run as the network runs it
     trace       every host call each call makes, in order, with its arguments,
-                return value and cpu, counted and lined up side by side
+                return value and cpu, counted and lined up side by side, also at
+                each input where a side fails
     ttl         how long each entry lives, the rent of the deploy and of each
                 call, and what each side does once its entries expire
     sequence    every function called in order on one deploy, twice over
@@ -65,8 +66,10 @@ REPORTS
 INPUTS
 
     returns calls every function once per input row. cost, ledger, access,
-    trace, ttl, sequence and events use `small`. scaling sets every integer argument to n and gives every
-    list n elements, for n from 0 to 64.
+    trace, ttl, sequence and events use `small`; cost and trace also run
+    large, bound and neg, and keep the ones where a side fails. scaling sets
+    every integer argument to n and gives every list n elements, for n from
+    0 to 64.
 
     small       values that ride inline in the 56 bit Val payload
     large       values past the payload, passed as object handles

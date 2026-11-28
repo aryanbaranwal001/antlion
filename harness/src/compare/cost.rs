@@ -20,7 +20,7 @@ const FUNC: usize = 18;
 const INPUT: usize = 6;
 
 /// The input classes past `small` that the cost to fail is looked for at.
-const FAIL_INPUTS: [spec::Inputs; 3] =
+pub(super) const FAIL_INPUTS: [spec::Inputs; 3] =
     [spec::Inputs::Large, spec::Inputs::Bound, spec::Inputs::Neg];
 
 /// A function name no module exports.

@@ -538,6 +538,12 @@ For each function there are three parts:
 
 3. A last line, `trace: same`, or `trace: differs` with how many lines of each kind.
 
+The trace uses `small` inputs. Then each function is traced again at each input of the
+cost to fail table of `cost` (`large`, `bound` and `neg`), and an input where a side fails
+is shown below the `small` trace, under `input neg, where a side fails` and so on. It shows
+where each side stops, and what it does before it stops. In the JSON, these are in `fails`,
+each with its `input`.
+
 The CPU of a host call runs from the call to its return, so it includes the host calls
 nested in it. An object, which the host passes as a handle such as `Vec(obj#3)`, is read
 from the host and shown as its value, such as `Vec([1u32, 2u32])`, so two equal objects
