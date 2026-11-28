@@ -416,7 +416,9 @@ names for what it charges) charged on each side, such as `WasmInsnExec` for the 
 own instructions and `MemAlloc` for memory. A type's memory is what it charged. `mem bytes` is
 how much the peak memory in use rose during the call. The host gives a contract's wasm
 memory back when that contract's call ends, but the peak stays. Each row also has a
-`cpu diff` and a `mem diff`, sdk minus solang. The last row, `total`, adds up every type.
+`cpu diff` and a `mem diff`, sdk minus solang. The rows are sorted by the size of the cpu
+diff, largest first, so the types that make the gap are at the top; types with the same
+diff keep the host's order. The last row, `total`, adds up every type.
 Its cpu is always the call's `cpu insns`. Its memory is the same as `mem bytes`, unless
 memory is given back in the middle of the call and more is charged after it, for example
 after a call into another contract returns. No pair in `contracts/` does that.

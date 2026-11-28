@@ -397,8 +397,8 @@ fn header() {
     );
 }
 
-/// What each cost type charged on each side, in the host's order. A type that only one
-/// side charged shows 0 on the other. A type's mem is what it charged. The call's mem is
+/// What each cost type charged on each side, the largest cpu difference first. A type that
+/// only one side charged shows 0 on the other. A type's mem is what it charged. The call's mem is
 /// the rise of the peak in use, so it is below the sum only when memory was given back
 /// in the middle of the call and more was charged after.
 fn types(s: &Cost, l: &Cost) {
@@ -409,13 +409,22 @@ fn types(s: &Cost, l: &Cost) {
     );
     let diff = |a: u64, b: u64| super::signed(a as i64 - b as i64);
     let get = |c: &Cost, ty| c.types.iter().find(|t| t.ty == ty).copied();
-    for ty in ContractCostType::variants() {
-        let (a, b) = (get(s, ty), get(l, ty));
-        if a.is_none() && b.is_none() {
-            continue;
-        }
-        let zero = TypeCost { ty, cpu: 0, mem: 0 };
-        let (a, b) = (a.unwrap_or(zero), b.unwrap_or(zero));
+    let mut rows: Vec<(TypeCost, TypeCost)> = ContractCostType::variants()
+        .into_iter()
+        .filter_map(|ty| {
+            let (a, b) = (get(s, ty), get(l, ty));
+            if a.is_none() && b.is_none() {
+                return None;
+            }
+            let zero = TypeCost { ty, cpu: 0, mem: 0 };
+            Some((a.unwrap_or(zero), b.unwrap_or(zero)))
+        })
+        .collect();
+    // The types that make the gap come first. The sort is stable, so a tie keeps the
+    // host's order.
+    rows.sort_by_key(|(a, b)| std::cmp::Reverse(a.cpu.abs_diff(b.cpu)));
+    for (a, b) in rows {
+        let ty = a.ty;
         println!(
             "{:<TYPE$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$} {:>NUM$}",
             ty.name(),
