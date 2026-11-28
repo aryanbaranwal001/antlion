@@ -54,10 +54,12 @@ enum Item {
     Measured {
         name: String,
         sig: String,
-        sdk: Side,
-        solang: Side,
+        sdk: Box<Side>,
+        solang: Box<Side>,
         fails: Vec<Fail>,
         network: Box<(Network, Network)>,
+        /// The call on warm storage, after every function was called once.
+        warm: Box<(Outcome, Outcome)>,
     },
 }
 
@@ -91,13 +93,15 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
             instantiate: instantiate(wasm)?,
         })
     };
+    let (ws, wl) = rayon::join(|| warm(sw, iface), || warm(lw, iface));
     let (m, items) = rayon::join(
         || rayon::join(|| module(sw).map_err(text), || module(lw).map_err(text)),
         || {
             iface
                 .funcs
                 .par_iter()
-                .map(|f| {
+                .enumerate()
+                .map(|(i, f)| {
                     if !spec::args_supported(iface, &f.inputs) {
                         return Item::Unsupported(spec::sig(f));
                     }
@@ -133,10 +137,18 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
                     Item::Measured {
                         name: f.name.clone(),
                         sig: spec::sig(f),
-                        sdk: run(sw),
-                        solang: run(lw),
+                        sdk: Box::new(run(sw)),
+                        solang: Box::new(run(lw)),
                         fails,
                         network: Box::new((network(sw), network(lw))),
+                        warm: Box::new((
+                            ws[i]
+                                .clone()
+                                .expect("a supported function is measured warm"),
+                            wl[i]
+                                .clone()
+                                .expect("a supported function is measured warm"),
+                        )),
                     }
                 })
                 .collect()
@@ -248,7 +260,7 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
     let mut unsteady = Vec::new();
     let mut drift = Vec::new();
     for item in &d.items {
-        let (sig, s, l, (ns, nl)) = match item {
+        let (sig, s, l, (ns, nl), (ws, wl)) = match item {
             Item::Unsupported(sig) => {
                 println!("[skip] {sig} — unsupported arg types");
                 continue;
@@ -258,8 +270,9 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
                 sdk,
                 solang,
                 network,
+                warm,
                 ..
-            } => (sig, sdk, solang, &**network),
+            } => (sig, sdk, solang, &**network, &**warm),
         };
 
         println!("{sig}\n");
@@ -301,8 +314,19 @@ pub fn text(name: &str, d: &Data, mode: Mode) {
                     ));
                 }
             }
+            if let (Ok((a, _)), Ok((b, _))) = (ws, wl) {
+                metric_row("warm cpu", a.cpu, b.cpu);
+                metric_row("warm mem", a.mem, b.mem);
+            }
             if mode == Mode::Detail {
                 types(s, l);
+            }
+        }
+        for (side, w) in [("sdk", ws), ("solang", wl)] {
+            match w {
+                Err(e) => println!("[err] {side} warm measure failed: {}", super::one_line(e)),
+                Ok((_, Some(e))) => println!("[err] {side} warm call failed: {e}"),
+                _ => {}
             }
         }
         for (side, n) in [("sdk", ns), ("solang", nl)] {
@@ -494,6 +518,7 @@ pub fn json(d: &Data) -> Value {
                 solang,
                 fails,
                 network,
+                warm,
             } => {
                 let mut v = json!({
                     "function": name,
@@ -511,6 +536,7 @@ pub fn json(d: &Data) -> Value {
                     Err(e) => err(e),
                 };
                 v["network"] = json!({ "sdk": net(&network.0), "solang": net(&network.1) });
+                v["warm"] = json!({ "sdk": outcome(&warm.0), "solang": outcome(&warm.1) });
                 if let (Ok(s), Ok(l)) = (&sdk.cost, &solang.cost) {
                     v["diff"] = json!({
                         "cpu": s.cpu as i64 - l.cpu as i64,
@@ -549,17 +575,73 @@ fn measure(
         authed: false,
     };
     let (host, contract) = at(wasm, setup)?;
-    let args = spec::build_args(&host, contract.to_val(), iface, inputs, kind)?;
+    measure_on(&host, contract, iface, func, inputs, kind)
+}
+
+/// What one call of `func` on `host` consumed, and its error code if it failed.
+fn measure_on(
+    host: &Host,
+    contract: AddressObject,
+    iface: &spec::Interface,
+    func: &str,
+    inputs: &[ScSpecTypeDef],
+    kind: spec::Inputs,
+) -> Result<(Cost, Option<String>), HostError> {
+    let args = spec::build_args(host, contract.to_val(), iface, inputs, kind)?;
     let sym = Symbol::from(host.symbol_new_from_slice(func.as_bytes())?);
     let argv = host.vec_new_from_slice(&args)?;
     let mut failed = None;
-    let cost = metered(&host, || {
+    let cost = metered(host, || {
         if let Err(e) = host.call(contract, sym, argv) {
             failed = Some(format!("{:?}", e.error));
         }
         Ok(())
     })?;
     Ok((cost, failed))
+}
+
+/// Each function's cost on warm storage: one deploy, every function called once in order,
+/// then each one measured in order on that same host. `None` for a function whose argument
+/// types are not supported.
+fn warm(wasm: &[u8], iface: &spec::Interface) -> Vec<Option<Outcome>> {
+    let text = |e: HostError| format!("{e:?}");
+    let setup = Setup {
+        cached: true,
+        authed: false,
+    };
+    let supported = |f: &&spec::FnSpec| spec::args_supported(iface, &f.inputs);
+    let (host, contract) = match deploy(wasm, setup) {
+        Ok(d) => d,
+        Err(e) => {
+            let e = text(e);
+            return iface
+                .funcs
+                .iter()
+                .map(|f| supported(&f).then(|| Err(e.clone())))
+                .collect();
+        }
+    };
+    let once = |f: &spec::FnSpec| {
+        // Every call gets a full budget, so a long round cannot run out of it.
+        host.budget_cloned().reset().map_err(text)?;
+        measure_on(
+            &host,
+            contract,
+            iface,
+            &f.name,
+            &f.inputs,
+            spec::Inputs::Small,
+        )
+        .map_err(text)
+    };
+    for f in iface.funcs.iter().filter(supported) {
+        let _ = once(f);
+    }
+    iface
+        .funcs
+        .iter()
+        .map(|f| supported(&f).then(|| once(f)))
+        .collect()
 }
 
 /// One metric line.

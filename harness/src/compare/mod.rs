@@ -107,7 +107,7 @@ impl Report {
             }
             Report::Returns => "what each function answers, side by side",
             Report::Cost => {
-                "metered cost of calling each function, module cached as on chain, split into instantiate and run, checked at another address, ledger and time and against the network run, and the cost to fail of every call that fails at any input"
+                "metered cost of calling each function, module cached as on chain, split into instantiate and run, on empty and on warm storage, checked at another address, ledger and time and against the network run, and the cost to fail of every call that fails at any input"
             }
             Report::Scaling => "how the cost of each function grows with its size, 1 to 64",
             Report::Ledger => "what each function leaves in storage: class, key and value",

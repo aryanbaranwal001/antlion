@@ -423,13 +423,20 @@ Its cpu is always the call's `cpu insns`. Its memory is the same as `mem bytes`,
 memory is given back in the middle of the call and more is charged after it, for example
 after a call into another contract returns. No pair in `contracts/` does that.
 
-Last, `network cpu` and `network mem` are the same call run as the network runs it: the
+Then `network cpu` and `network mem` are the same call run as the network runs it: the
 run that `access` makes, in enforcing mode with a footprint. It does more work than the
 call alone, such as reading the footprint entries from XDR and writing the changes back.
 That work is mostly the same on both sides, so the two gaps (sdk minus solang) are about
 the same. When they differ by more than 1% of the network cpu, and every call answered,
 a `[warn]` line at the end names the function with both gaps. Then `cost` is not a good
 model of that call, and the network numbers are the real ones.
+
+Last, `warm cpu` and `warm mem` are the call on warm storage. On a fresh deploy the storage
+is empty, but a real call mostly reads data that is already there, and one build can write
+entries in its constructor while the other does not. So each side gets one deploy, every
+function is called once in order, as round 1 of `sequence` does, and then each function is
+measured in order on that same host. A warm call that fails shows `[err] ... warm call
+failed`, and its rows are its cost to fail.
 
 A call that fails is measured too: the host charges for the work done up to the failure.
 Its block starts with `[err] ... call failed`, its error code, and the table below is its
