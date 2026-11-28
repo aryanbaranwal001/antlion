@@ -504,6 +504,15 @@ with its storage class (`instance`, `persistent` or `temporary`) and how many ti
 made it. A call with no class, such as a TTL extension, shows `—` as its class. The
 counts do not show the order of the calls; `trace` does.
 
+After the table, a `read again` line names each entry that a side read again with no write
+to it between, and how many extra reads it made. A build could skip these reads. A `has`
+after a `has`, or any read after a `get`, is a repeat, because the `get` already gave the
+value. A `get` after a `has` is not, because a `get` of an entry that is not there fails:
+
+```
+solang  read again  instance False: 2 times
+```
+
 ### trace
 
 Every host call that each call makes, in order, with its arguments, what it returned and

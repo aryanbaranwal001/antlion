@@ -170,6 +170,8 @@ pub(super) struct Access {
     calls: BTreeMap<String, usize>,
     /// Every host call the contract made, in order.
     pub(super) trace: Vec<HostCall>,
+    /// Each entry read again with no write to it between, and how many extra reads.
+    repeats: Vec<(String, usize)>,
 }
 
 type Side = Result<Box<Access>, String>;
@@ -370,7 +372,9 @@ pub(super) fn trace(
         };
         *calls.entry(label).or_insert(0) += 1;
     }
+    let repeats = repeats(&trace);
     Ok(Access {
+        repeats,
         result,
         read_only: footprint.read_only.len(),
         read_write: footprint.read_write.len(),
@@ -379,6 +383,43 @@ pub(super) fn trace(
         calls,
         trace,
     })
+}
+
+/// The reads of an entry that repeat with no write to it between: a `has` after a `has`,
+/// or any read after a `get`, which already gave the value. A `get` after a `has` is not
+/// one, because a `get` of an entry that is not there fails.
+fn repeats(trace: &[HostCall]) -> Vec<(String, usize)> {
+    let mut seen: BTreeMap<(String, String), (bool, bool)> = BTreeMap::new();
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for c in trace {
+        let (Some(key), Some(class)) = (c.args.first(), c.args.last()) else {
+            continue;
+        };
+        let id = (class.to_lowercase(), key.clone());
+        match c.name {
+            "get_contract_data" | "has_contract_data" => {
+                let (has, get) = seen.entry(id.clone()).or_default();
+                let is_get = c.name == "get_contract_data";
+                if *get || (*has && !is_get) {
+                    let label = format!("{} {}", id.0, id.1);
+                    match out.iter_mut().find(|(l, _)| *l == label) {
+                        Some((_, n)) => *n += 1,
+                        None => out.push((label, 1)),
+                    }
+                }
+                if is_get {
+                    *get = true;
+                } else {
+                    *has = true;
+                }
+            }
+            "put_contract_data" | "del_contract_data" => {
+                seen.remove(&id);
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// A ledger key, short: the storage class and the key for contract data.
@@ -438,6 +479,7 @@ pub fn text(name: &str, d: &Data) {
         let (sa, la) = (s.as_deref().ok(), l.as_deref().ok());
         print_writes(sa, la);
         print_calls(sa, la);
+        print_repeats(sa, la);
     }
 
     if super::notes() {
@@ -459,6 +501,7 @@ pub fn json(d: &Data) -> Value {
                 "after": w.after,
             })).collect::<Vec<_>>(),
             "calls": a.calls,
+            "repeated_reads": a.repeats.iter().map(|(e, n)| json!({ "entry": e, "extra": n })).collect::<Vec<_>>(),
         }),
         Err(e) => json!({ "err": e }),
     };
@@ -570,4 +613,18 @@ fn print_calls(sdk: Option<&Access>, solang: Option<&Access>) {
         );
     }
     println!();
+}
+
+/// The entries each side read again with no write between, which a build could skip.
+fn print_repeats(sdk: Option<&Access>, solang: Option<&Access>) {
+    let mut lines = Vec::new();
+    for (side, a) in [("sdk", sdk), ("solang", solang)] {
+        for (entry, n) in a.into_iter().flat_map(|a| &a.repeats) {
+            let times = if *n == 1 { "time" } else { "times" };
+            lines.push(format!("{side:<SIDE$} read again  {entry}: {n} {times}"));
+        }
+    }
+    if !lines.is_empty() {
+        println!("{}\n", lines.join("\n"));
+    }
 }
