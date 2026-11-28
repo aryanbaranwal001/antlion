@@ -1487,8 +1487,21 @@ are this page.
 instructions (`vec_id`). The Rust module costs more in `scalar_store`, `mapping`, `events`
 and `slots`, by up to 56,697. The network charges this once, at upload.
 
+**The instantiate measure is checked.** antlion measures instantiate as a call to a function
+the module does not export, so that call also pays for the failed lookup. To check it, a
+scratch pair with one exported function that does nothing (`pub fn noop() {}` and
+`function noop() public pure {}`) was measured once. Its whole call cost the instantiate
+number plus 10 CPU instructions on both builds (197,349 against 197,339 on the Rust side,
+192,623 against 192,613 on the Solidity side), with the same memory bytes. So the failed
+lookup costs no more than a real call that does nothing, and a `run` of 10 is the floor: the
+cost of a call that does no work. The smallest `run` value, 30 on the Solidity side of
+`scalar_id`, is 20 above it.
+
 **Metering is stable.** Each of those 203 calls ran three times on a fresh host and cost the
-same each time, by every cost type, on both builds.
+same each time, by every cost type, on both builds. `cost` now runs each call once more
+instead, on a fresh host where the contract has another address and the ledger a later
+sequence number and timestamp. No call in `contracts/` changed its cost there, by any cost
+type, on either build.
 
 **Recommendation.** Compare the `run` row when the question is the code, and the
 instantiate cost when the question is the module. A smaller module is cheaper on every call,
