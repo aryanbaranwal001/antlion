@@ -49,7 +49,8 @@ REPORTS
                 checked at another address, ledger and time and against the
                 network run, and the cost to fail of every call that fails at any
                 input
-    scaling     how the cost of each function grows with its size, 1 to 64
+    scaling     how the cost of each function grows with its size, 0 to 64, with
+                the stored data and with the argument alone
     ledger      what each function leaves in storage: class, key and value
     access      which ledger entries each call reads and writes, their sizes,
                 every storage host call it makes, its cpu and its fee in stroops,

@@ -170,7 +170,7 @@ fn ok(o: &Outcome) -> bool {
 /// What a call costs before the function runs: instantiating the cached module. It is
 /// measured as a call to a function the module does not export, which the host makes
 /// ready and then fails, so only the instantiation is charged.
-fn instantiate(wasm: &[u8]) -> Result<Cost, HostError> {
+pub(super) fn instantiate(wasm: &[u8]) -> Result<Cost, HostError> {
     let setup = Setup {
         cached: true,
         authed: false,

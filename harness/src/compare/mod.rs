@@ -109,7 +109,9 @@ impl Report {
             Report::Cost => {
                 "metered cost of calling each function, module cached as on chain, split into instantiate and run, on empty and on warm storage, checked at another address, ledger and time and against the network run, and the cost to fail of every call that fails at any input"
             }
-            Report::Scaling => "how the cost of each function grows with its size, 1 to 64",
+            Report::Scaling => {
+                "how the cost of each function grows with its size, 0 to 64, with the stored data and with the argument alone"
+            }
             Report::Ledger => "what each function leaves in storage: class, key and value",
             Report::Access => {
                 "which ledger entries each call reads and writes, their sizes, every storage host call it makes, its cpu and its fee in stroops, run as the network runs it, and how its largest entry grows with n"

@@ -3,19 +3,28 @@ use serde_json::{Value, json};
 use soroban_env_host::{Host, xdr::ScSpecTypeDef};
 
 use super::call::{Cost, Setup, call, deploy};
+use super::cost;
 use crate::wasm::{Contract, spec};
 
 /// The largest size. Every size from 0 to this is called, in order, on one deploy.
 const MAX: u32 = 64;
 
-/// The sizes shown. The growth is read from 4, 16 and 64.
-const SIZES: [u32; 7] = [1, 2, 4, 8, 16, 32, 64];
+/// The sizes shown, and that the growth is fitted to.
+const SIZES: [u32; 8] = [0, 1, 2, 4, 8, 16, 32, 64];
 
 const N: usize = 5;
 const NUM: usize = 12;
 
 /// One side's cost at each size in `SIZES`, or why the deploy failed.
 type Side = Result<Vec<Result<Cost, String>>, String>;
+
+/// One side of a function: the cost with the stored data growing, the cost of the argument
+/// alone, and what instantiating the module costs, which every call pays.
+struct Sweep {
+    stored: Side,
+    alone: Side,
+    instantiate: Option<u64>,
+}
 
 enum Item {
     /// A function with no argument that can carry a size.
@@ -24,8 +33,11 @@ enum Item {
     Swept {
         name: String,
         sig: String,
-        sdk: Side,
-        solang: Side,
+        /// Every argument that carries the size is an integer, so `n` may be a key or a
+        /// value rather than a length.
+        integer_only: bool,
+        sdk: Sweep,
+        solang: Sweep,
     },
 }
 
@@ -40,7 +52,8 @@ pub struct Data {
 /// Each function gets one deploy per side, with every authorization granted, and is called
 /// at every size from 0 to `MAX` in order. So a call also sees what the calls before it
 /// wrote: at size `n`, a function that writes one key per call finds `n` keys already
-/// there. The cost of a size is its call alone, with a full budget.
+/// there. The cost of a size is its call alone, with a full budget. Each function is also
+/// called once on a fresh deploy at each size in `SIZES`, so the argument grows alone.
 pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
     let (sw, lw, iface) = (sdk.wasm, solang.wasm, &sdk.interface);
     let items = iface
@@ -53,13 +66,16 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
             if !spec::sizable(&f.inputs) {
                 return Item::Unsized(spec::sig(f));
             }
-            let (s, l) = rayon::join(
-                || sweep(sw, iface, &f.name, &f.inputs),
-                || sweep(lw, iface, &f.name, &f.inputs),
-            );
+            let side = |wasm| Sweep {
+                stored: sweep(wasm, iface, &f.name, &f.inputs),
+                alone: alone(wasm, iface, &f.name, &f.inputs),
+                instantiate: cost::instantiate(wasm).ok().map(|c| c.cpu),
+            };
+            let (s, l) = rayon::join(|| side(sw), || side(lw));
             Item::Swept {
                 name: f.name.clone(),
                 sig: spec::sig(f),
+                integer_only: !f.inputs.iter().any(|t| matches!(t, ScSpecTypeDef::Vec(_))),
                 sdk: s,
                 solang: l,
             }
@@ -94,27 +110,82 @@ fn sweep(wasm: &[u8], iface: &spec::Interface, func: &str, inputs: &[ScSpecTypeD
     Ok(out)
 }
 
-/// How the CPU cost grows with the size, read from sizes 4, 16 and 64: `flat` when it
-/// grows by less than 1%, else `n^k`, the power of `n` that fits the two steps.
-fn growth(s: &Side) -> String {
+/// A fresh deploy for each size in `SIZES`, called once, so the cost grows with the
+/// argument alone.
+fn alone(wasm: &[u8], iface: &spec::Interface, func: &str, inputs: &[ScSpecTypeDef]) -> Side {
+    let text = |e| super::one_line(&format!("{e:?}"));
+    let setup = Setup {
+        cached: true,
+        authed: true,
+    };
+    let mut out = Vec::new();
+    for n in SIZES {
+        let (host, contract) = deploy(wasm, setup).map_err(text)?;
+        let args = |h: &Host, addr| spec::build_sized(h, addr, iface, inputs, n);
+        let cost = call(&host, contract, func, args).map(|(_, c)| c);
+        out.push(cost.map_err(|e| format!("{:?}", e.error)));
+    }
+    Ok(out)
+}
+
+/// How the CPU cost of one side grows with the size, fitted to every point.
+struct Growth {
+    /// `flat`, `n^k`, `irregular`, or why there is no fit.
+    shape: String,
+    /// The CPU each step of `n` adds, by a least squares line through every point.
+    slope: Option<f64>,
+}
+
+/// `flat` when the cost at 64 is within 1% of the run at 0, the function's own work less
+/// the instantiation every call pays. Else `n^k`, with `k` the least squares fit of the
+/// growth over the cost at 0, on a log scale. `irregular` when the cost at some size is not
+/// above the cost at 0.
+fn growth(s: &Side, instantiate: Option<u64>) -> Growth {
+    let none = |shape: &str| Growth {
+        shape: shape.to_string(),
+        slope: None,
+    };
     let Ok(costs) = s else {
-        return "n/a".to_string();
+        return none("n/a");
     };
-    let at = |n: u32| {
-        let i = SIZES.iter().position(|&x| x == n)?;
-        costs[i].as_ref().ok().map(|c| c.cpu as f64)
+    let Some(cpu) = costs
+        .iter()
+        .map(|c| c.as_ref().ok().map(|c| c.cpu as f64))
+        .collect::<Option<Vec<f64>>>()
+    else {
+        return none("n/a, a call failed");
     };
-    let (Some(a), Some(b), Some(c)) = (at(4), at(16), at(64)) else {
-        return "n/a, a call failed".to_string();
+    let ns: Vec<f64> = SIZES.iter().map(|&n| n as f64).collect();
+    let fit = |x: &[f64], y: &[f64]| {
+        let k = x.len() as f64;
+        let (mx, my) = (x.iter().sum::<f64>() / k, y.iter().sum::<f64>() / k);
+        let cov: f64 = x.iter().zip(y).map(|(a, b)| (a - mx) * (b - my)).sum();
+        let var: f64 = x.iter().map(|a| (a - mx).powi(2)).sum();
+        cov / var
     };
-    if (c - a).abs() < a * 0.01 {
-        return "flat".to_string();
+    let slope = Some(fit(&ns, &cpu));
+    let base = cpu[0];
+    let run = base - instantiate.unwrap_or(0) as f64;
+    let shape = if (cpu[cpu.len() - 1] - base).abs() < run.max(1.0) * 0.01 {
+        "flat".to_string()
+    } else if cpu[1..].iter().any(|&c| c <= base) {
+        "irregular".to_string()
+    } else {
+        let x: Vec<f64> = ns[1..].iter().map(|n| n.ln()).collect();
+        let y: Vec<f64> = cpu[1..].iter().map(|c| (c - base).ln()).collect();
+        format!("n^{:.1}", fit(&x, &y))
+    };
+    Growth { shape, slope }
+}
+
+/// One side's growth on one line, such as `n^1.0, +132 cpu per n`.
+fn describe(g: &Growth) -> String {
+    match g.slope {
+        Some(s) if g.shape != "flat" => {
+            format!("{}, {} cpu per n", g.shape, super::signed(s.round() as i64))
+        }
+        _ => g.shape.clone(),
     }
-    let (d1, d2) = (b - a, c - b);
-    if d1 <= 0.0 || d2 <= 0.0 {
-        return "irregular".to_string();
-    }
-    format!("n^{:.1}", (d2 / d1).log(4.0))
 }
 
 pub fn text(name: &str, d: &Data) {
@@ -131,7 +202,7 @@ pub fn text(name: &str, d: &Data) {
     }
 
     for item in &d.items {
-        let (sig, s, l) = match item {
+        let (sig, integer_only, sw, lw) = match item {
             Item::Unsupported(sig) => {
                 println!("[skip] {sig}: unsupported arg types");
                 continue;
@@ -141,9 +212,14 @@ pub fn text(name: &str, d: &Data) {
                 continue;
             }
             Item::Swept {
-                sig, sdk, solang, ..
-            } => (sig, sdk, solang),
+                sig,
+                integer_only,
+                sdk,
+                solang,
+                ..
+            } => (sig, *integer_only, sdk, solang),
         };
+        let (s, l) = (&sw.stored, &lw.stored);
 
         println!("{sig}\n");
         for (side, x) in [("sdk", s), ("solang", l)] {
@@ -182,12 +258,22 @@ pub fn text(name: &str, d: &Data) {
                 }
             }
         }
-        println!("\ngrowth: sdk {}, solang {}\n", growth(s), growth(l));
+        let line = |f: fn(&Sweep) -> &Side| {
+            let g = |x: &Sweep| describe(&growth(f(x), x.instantiate));
+            format!("sdk {}; solang {}", g(sw), g(lw))
+        };
+        println!();
+        println!("growth with the stored data:  {}", line(|x| &x.stored));
+        println!("growth of the argument alone: {}", line(|x| &x.alone));
+        if integer_only {
+            println!("n is only an integer here, so it may be a key or a value, not a size");
+        }
+        println!();
     }
 
     if super::notes() {
         println!(
-            "note: cpu is in instructions, mem in bytes; growth is the power of n, flat under 1%"
+            "note: cpu is in instructions, mem in bytes; growth is the power of n, flat under 1% of the run"
         );
         println!();
     }
@@ -210,6 +296,11 @@ pub fn json(d: &Data) -> Value {
         Err(e) => json!({ "err": e }),
     };
 
+    let fit = |x: &Side, i: Option<u64>| {
+        let g = growth(x, i);
+        json!({ "shape": g.shape, "cpu_per_n": g.slope })
+    };
+
     let mut functions = Vec::new();
     let (mut skipped, mut no_size) = (Vec::new(), Vec::new());
     for item in &d.items {
@@ -219,14 +310,24 @@ pub fn json(d: &Data) -> Value {
             Item::Swept {
                 name,
                 sig,
+                integer_only,
                 sdk,
                 solang,
             } => functions.push(json!({
                 "function": name,
                 "signature": sig,
-                "sdk": side(sdk),
-                "solang": side(solang),
-                "growth": { "sdk": growth(sdk), "solang": growth(solang) },
+                "integer_only": integer_only,
+                "sdk": side(&sdk.stored),
+                "solang": side(&solang.stored),
+                "alone": { "sdk": side(&sdk.alone), "solang": side(&solang.alone) },
+                "growth": {
+                    "sdk": fit(&sdk.stored, sdk.instantiate),
+                    "solang": fit(&solang.stored, solang.instantiate),
+                },
+                "growth_alone": {
+                    "sdk": fit(&sdk.alone, sdk.instantiate),
+                    "solang": fit(&solang.alone, solang.instantiate),
+                },
             })),
         }
     }

@@ -460,16 +460,32 @@ Each function gets one deploy on each side, with every authorization granted. It
 at every size from 0 to 64, in order, on that deploy. So each call also sees what the calls
 before it wrote: at size `n`, a function that writes one key per call finds `n` keys
 already there. This is how the report measures the cost of a growing mapping. Each call gets
-a full budget, and its cost is the call alone.
+a full budget, and its cost is the call alone. The table shows this run at sizes 0, 1, 2,
+4, 8, 16, 32 and 64.
 
-The table shows sizes 1, 2, 4, 8, 16, 32 and 64. The last line gives the growth on each
-side:
+That run mixes two causes: the argument grows, and so does the stored data. They have
+different fixes, so the function is also run a second way, with a fresh deploy for each
+size. There only the argument grows. Below the table, two lines give the growth on each
+side, one for each run:
 
-- `flat`: the CPU from size 4 to size 64 grows by less than 1%.
-- `n^k`: the power of `n` that fits the growth from size 4 to 16 to 64. `n^1.0` is
-  linear, and `n^2.0` is quadratic.
-- `irregular`: the cost went down between two of those sizes.
-- `n/a`: one of those calls failed.
+```
+growth with the stored data:  sdk n^0.9, +4510 cpu per n; solang n^1.0, +166 cpu per n
+growth of the argument alone: sdk flat; solang flat
+```
+
+Each growth is fitted to all 8 sizes:
+
+- `flat`: the CPU at size 64 is within 1% of the run at size 0. The run is the call less
+  the module's instantiation, which every call pays, so a small growth is not hidden in it.
+- `n^k`: `k` is the best fit of the growth over the cost at size 0, on a log scale.
+  `n^1.0` is linear, and `n^2.0` is quadratic. After it comes the slope: the CPU that each
+  step of `n` adds, from a least squares line through every size.
+- `irregular`: the cost at some size is not above the cost at size 0.
+- `n/a`: a call failed, or the deploy did.
+
+When every argument that carries the size is an integer, a third line says so. For many
+functions such an integer is a key or a value, not a length, so its growth may mean
+nothing.
 
 A function with no integer or list argument is skipped.
 
