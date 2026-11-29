@@ -21,6 +21,8 @@ struct Event {
     kind: String,
     topics: Vec<String>,
     data: String,
+    /// The topics and the data as values, to say which part of two events differs.
+    raw: (Vec<ScVal>, ScVal),
     /// Emitted inside a call that failed. The network keeps no contract event from such a
     /// call, only the diagnostic ones.
     failed: bool,
@@ -148,6 +150,7 @@ fn run(
             kind,
             topics: body.topics.iter().map(show).collect(),
             data: show(&body.data),
+            raw: (body.topics.to_vec(), body.data.clone()),
             failed: e.failed_call,
         });
     }
@@ -180,6 +183,17 @@ pub fn text(name: &str, d: &Data) {
 
         println!("{sig}\n");
         print_pairs(s, l);
+        let (a, b) = (events(s, true), events(l, true));
+        let mut parts = Vec::new();
+        for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+            let d = differences(x, y);
+            if !d.is_empty() {
+                parts.push(format!("event {}: {}", i + 1, d.join("; ")));
+            }
+        }
+        if !parts.is_empty() {
+            println!("\n{}", parts.join("\n"));
+        }
         println!("\n→ events: {verdict}\n");
     }
 
@@ -187,6 +201,64 @@ pub fn text(name: &str, d: &Data) {
         println!("note: only contract events are compared; * is an event from a failed call");
         println!();
     }
+}
+
+/// Which parts of two contract events differ: the number of topics, each topic, and the
+/// data, field by field. A list or a map gives its values as fields, and any other value is
+/// one field.
+fn differences(a: &Event, b: &Event) -> Vec<String> {
+    let mut out = Vec::new();
+    let ((ta, da), (tb, db)) = (&a.raw, &b.raw);
+    let count = |n: usize, what: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("{n} {what}{s}")
+    };
+    if ta.len() != tb.len() {
+        out.push(format!("{} against {}", count(ta.len(), "topic"), tb.len()));
+    }
+    for (i, (x, y)) in ta.iter().zip(tb).enumerate() {
+        if x != y {
+            out.push(format!("topic {}: {} against {}", i + 1, show(x), show(y)));
+        }
+    }
+    let fields = |v: &ScVal| -> Vec<ScVal> {
+        match v {
+            ScVal::Vec(Some(items)) => items.to_vec(),
+            ScVal::Map(Some(entries)) => entries.iter().map(|e| e.val.clone()).collect(),
+            v => vec![v.clone()],
+        }
+    };
+    if da != db {
+        let (x, y) = (fields(da), fields(db));
+        if x.len() != y.len() {
+            out.push(format!(
+                "data has {} against {}",
+                count(x.len(), "field"),
+                y.len()
+            ));
+        }
+        for (i, (p, q)) in x.iter().zip(&y).enumerate() {
+            if p != q {
+                out.push(format!(
+                    "data field {}: {} against {}",
+                    i + 1,
+                    show(p),
+                    show(q)
+                ));
+            }
+        }
+        if x == y {
+            out.push(format!(
+                "data has the same fields in another shape: {} against {}",
+                show(da),
+                show(db)
+            ));
+        }
+    }
+    if a.failed != b.failed {
+        out.push("emitted in a failed call on one side only".to_string());
+    }
+    out
 }
 
 /// The contract events of one side, or every other event of it.

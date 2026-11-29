@@ -772,6 +772,19 @@ Only `contract` events are compared. Each function ends with one of:
 | `events: none emitted` | neither side emitted a `contract` event |
 | `events: not compared, a deploy failed` | one side could not be deployed |
 
+When a pair of `contract` events differs, a line above the verdict says which part does:
+
+```
+event 1: 1 topic against 0; data has 2 fields against 1
+```
+
+It can name the number of topics, each topic that differs (`topic 1: two against ...`),
+the number of data fields, and each field that differs (`data field 2: ...`). A list or a
+map gives its values as fields, and any other value is one field. When the fields are
+the same but their shape is not, such as a map against a single value, the line says
+`data has the same fields in another shape`. It also says when only one side emitted the
+event in a failed call.
+
 `log` and `error` come from the host's diagnostic mode, which is switched on after the
 deploy, so only the call's own diagnostics are shown. They are where a failure says why it
 failed. The host also records a `fn_call` and a `fn_return` for every call; they are the
