@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use super::fees;
 use crate::wasm::{Contract, Section};
 
 /// Every size under one section name, on each side, in file order.
@@ -9,42 +10,95 @@ pub struct Row {
     solang: Vec<usize>,
 }
 
-pub fn collect(sdk: &Contract, solang: &Contract) -> Vec<Row> {
+/// One side's module: its size, and the rent of its code entry, or why that failed.
+struct Module {
+    bytes: usize,
+    rent: Result<i64, String>,
+}
+
+impl Module {
+    fn of(c: &Contract) -> Self {
+        Module {
+            bytes: c.wasm.len(),
+            rent: fees::code_rent(c.wasm).map_err(|e| super::one_line(&format!("{e:?}"))),
+        }
+    }
+
+    /// The share of the rent that `size` bytes of the module pay.
+    fn share(&self, size: usize) -> Option<usize> {
+        let rent = *self.rent.as_ref().ok()?;
+        Some((rent as f64 * size as f64 / self.bytes.max(1) as f64).round() as usize)
+    }
+}
+
+pub struct Data {
+    rows: Vec<Row>,
+    sdk: Module,
+    solang: Module,
+}
+
+pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
     let sdk_secs = sizes_by_name(&sdk.sections);
     let solang_secs = sizes_by_name(&solang.sections);
 
-    section_order(&sdk_secs, &solang_secs)
+    let rows = section_order(&sdk_secs, &solang_secs)
         .into_iter()
         .map(|name| Row {
             sdk: sizes_of(&sdk_secs, &name).to_vec(),
             solang: sizes_of(&solang_secs, &name).to_vec(),
             name,
         })
-        .collect()
+        .collect();
+    Data {
+        rows,
+        sdk: Module::of(sdk),
+        solang: Module::of(solang),
+    }
 }
 
-/// Compare the two modules section by section, in bytes.
-pub fn text(rows: &[Row]) {
+/// Compare the two modules section by section, in bytes, with the rent each section pays.
+pub fn text(d: &Data) {
     super::banner("aggregate section byte breakdown");
     println!(
-        "{:<24} {:>7} {:>7} {:>7}",
-        "section", "sdk", "solang", "diff"
+        "{:<24} {:>7} {:>7} {:>7} {:>11} {:>11}",
+        "section", "sdk", "solang", "diff", "sdk rent", "solang rent"
     );
 
-    for r in rows {
+    for r in &d.rows {
         line(
             &r.name,
             Some(r.sdk.iter().sum()),
             Some(r.solang.iter().sum()),
+            d,
         );
-        occurrences(&r.sdk, &r.solang);
+        occurrences(&r.sdk, &r.solang, d);
+    }
+    for (side, m) in [("sdk", &d.sdk), ("solang", &d.solang)] {
+        if let Err(e) = &m.rent {
+            println!("[err] {side} rent failed: {e}");
+        }
+    }
+    if let (Ok(a), Ok(b)) = (&d.sdk.rent, &d.solang.rent) {
+        println!(
+            "\nmodule rent for {} ledgers: sdk {a}, solang {b} stroops",
+            fees::MIN_PERSISTENT_TTL
+        );
+    }
+    if super::notes() {
+        println!("note: rent is in stroops, each section's share of the code entry's rent");
     }
     println!();
 }
 
-/// One object per section. A repeated name also lists each occurrence, as the text does.
-pub fn json(rows: &[Row]) -> Value {
-    let rows: Vec<Value> = rows
+/// One object per section, with each side's share of the rent. A repeated name also lists
+/// each occurrence, as the text does.
+pub fn json(d: &Data) -> Value {
+    let rent = |m: &Module| match &m.rent {
+        Ok(r) => json!(r),
+        Err(e) => json!({ "err": e }),
+    };
+    let rows: Vec<Value> = d
+        .rows
         .iter()
         .map(|r| {
             let (s, l): (usize, usize) = (r.sdk.iter().sum(), r.solang.iter().sum());
@@ -53,6 +107,7 @@ pub fn json(rows: &[Row]) -> Value {
                 "sdk": s,
                 "solang": l,
                 "diff": s as i64 - l as i64,
+                "rent": { "sdk": d.sdk.share(s), "solang": d.solang.share(l) },
             });
 
             let n = r.sdk.len().max(r.solang.len());
@@ -72,7 +127,11 @@ pub fn json(rows: &[Row]) -> Value {
             v
         })
         .collect();
-    Value::Array(rows)
+    json!({
+        "sections": rows,
+        "module_rent": { "sdk": rent(&d.sdk), "solang": rent(&d.solang) },
+        "rent_ledgers": fees::MIN_PERSISTENT_TTL,
+    })
 }
 
 /// Every size under each name, in file order. Only custom sections can repeat, so
@@ -90,7 +149,7 @@ fn sizes_by_name(secs: &[Section]) -> Vec<(String, Vec<usize>)> {
 
 /// Break a repeated name into one indented row per occurrence, pairing them by
 /// file order. Silent for the usual case of a single occurrence.
-fn occurrences(sdk: &[usize], solang: &[usize]) {
+fn occurrences(sdk: &[usize], solang: &[usize], d: &Data) {
     let n = sdk.len().max(solang.len());
     if n < 2 {
         return;
@@ -102,6 +161,7 @@ fn occurrences(sdk: &[usize], solang: &[usize]) {
             &format!("  {tee} ({})", i + 1),
             sdk.get(i).copied(),
             solang.get(i).copied(),
+            d,
         );
     }
 }
@@ -126,10 +186,14 @@ fn sizes_of<'a>(secs: &'a [(String, Vec<usize>)], name: &str) -> &'a [usize] {
 }
 
 /// One table line. A side without that occurrence prints `—`.
-fn line(label: &str, sdk: Option<usize>, solang: Option<usize>) {
+fn line(label: &str, sdk: Option<usize>, solang: Option<usize>, d: &Data) {
     if sdk.is_none() && solang.is_none() {
         return;
     }
     let (a, b, diff) = super::cells(sdk, solang);
-    println!("{label:<24} {a:>7} {b:>7} {diff:>7}");
+    let (ra, rb, _) = super::cells(
+        sdk.and_then(|s| d.sdk.share(s)),
+        solang.and_then(|s| d.solang.share(s)),
+    );
+    println!("{label:<24} {a:>7} {b:>7} {diff:>7} {ra:>11} {rb:>11}");
 }

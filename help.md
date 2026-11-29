@@ -38,7 +38,7 @@ OPTIONS
 REPORTS
 
     size        total wasm byte size
-    sections    per-section byte breakdown
+    sections    per-section byte breakdown, with the rent each section pays
     imports     which host functions each side imports
     interface   every exported function's signature, checked against the exports
     meta        the protocol each build needs, its metadata text, and every type,

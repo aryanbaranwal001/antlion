@@ -99,7 +99,7 @@ impl Report {
     pub fn about(self) -> &'static str {
         match self {
             Report::Size => "total wasm byte size",
-            Report::Sections => "per-section byte breakdown",
+            Report::Sections => "per-section byte breakdown, with the rent each section pays",
             Report::Imports => "which host functions each side imports",
             Report::Interface => "every exported function's signature, checked against the exports",
             Report::Meta => {
@@ -269,8 +269,8 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
             Report::Sections => emit(
                 r.name(),
                 section::collect(&sdk, &solang),
-                |d| section::text(d),
-                |d| section::json(d),
+                section::text,
+                section::json,
                 out,
             ),
             Report::Imports => emit(

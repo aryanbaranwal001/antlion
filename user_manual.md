@@ -302,6 +302,16 @@ The total size of each module in bytes.
 Bytes per WebAssembly section, with each custom section named. Use it when `size` shows a
 gap and you want to know whether it is code, data or metadata.
 
+The network stores the whole module, custom sections included, as one ledger entry, and
+charges rent for it. So each section also has its share of that rent, in stroops, on each
+side (`sdk rent` and `solang rent`). antlion deploys the module, reads the size for rent of
+its code entry (its XDR plus the memory the host charges for the parsed module), and
+computes the rent for 2073600 ledgers, the fewest that a new persistent entry lives on
+mainnet (about 120 days), at the same mainnet fee settings as `access`. A section's share
+is that rent times its part of the module's bytes. The last line gives the rent of the
+whole module. The memory part depends on the code, not only on its size, so the rent of
+one byte is not the same on the two sides.
+
 ### imports
 
 The Soroban host functions each side imports, as one sorted list with a mark for each side.
