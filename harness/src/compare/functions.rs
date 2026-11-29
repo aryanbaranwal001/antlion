@@ -56,37 +56,82 @@ impl Metrics {
     }
 }
 
+/// The functions an export can reach, itself included, and their bytes.
+#[derive(Clone, Copy)]
+struct Reach {
+    functions: usize,
+    bytes: usize,
+}
+
+impl Reach {
+    fn of(fns: &[&code::Function]) -> Self {
+        Reach {
+            functions: fns.len(),
+            bytes: fns.iter().map(|f| f.bytes).sum(),
+        }
+    }
+}
+
 /// One exported function, `None` on a side that lacks it.
 struct Row {
     name: String,
-    sdk: Option<Metrics>,
-    solang: Option<Metrics>,
+    sdk: Option<(Metrics, Reach)>,
+    solang: Option<(Metrics, Reach)>,
 }
 
 pub struct Data {
     exported: Vec<Row>,
     /// Every internal function folded into one `Metrics`, with the count, per side.
     internal: [(Metrics, usize); 2],
+    /// The functions no export can reach, per side.
+    unreachable: [Reach; 2],
 }
+
+/// How many times larger one side's reachable code must be before it is flagged.
+const GUARD: usize = 5;
 
 /// Per-function size and complexity. Exports pair by name; internals are anonymous
 /// and unpairable across builds, so they collapse into one summed row.
 pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
-    let (sdk, solang) = (sdk.functions(), solang.functions());
-
-    let exported = exported_names(sdk, solang)
+    let side = |c: &Contract, name: &str| {
+        find(c.functions(), name).map(|f| (Metrics::of(f), Reach::of(&c.reachable(&[f.index]))))
+    };
+    let exported = exported_names(sdk.functions(), solang.functions())
         .into_iter()
         .map(|name| Row {
-            sdk: find(sdk, &name).map(Metrics::of),
-            solang: find(solang, &name).map(Metrics::of),
+            sdk: side(sdk, &name),
+            solang: side(solang, &name),
             name,
         })
         .collect();
 
     Data {
         exported,
-        internal: [internals(sdk), internals(solang)],
+        internal: [internals(sdk.functions()), internals(solang.functions())],
+        unreachable: [
+            Reach::of(&sdk.unreachable()),
+            Reach::of(&solang.unreachable()),
+        ],
     }
+}
+
+/// An export whose reachable code on one side is at least `GUARD` times smaller than on
+/// the other: a sign that the optimiser removed its work on the smaller side.
+fn guard(r: &Row) -> Option<String> {
+    let (Some((_, a)), Some((_, b))) = (&r.sdk, &r.solang) else {
+        return None;
+    };
+    let (side, small, big) = if a.bytes <= b.bytes {
+        ("sdk", a.bytes, b.bytes)
+    } else {
+        ("solang", b.bytes, a.bytes)
+    };
+    (big >= GUARD * small.max(1)).then(|| {
+        format!(
+            "[warn] {}: {side} reaches {small} bytes of code against {big}; check that the optimiser did not remove its work",
+            r.name
+        )
+    })
 }
 
 pub fn text(d: &Data) {
@@ -95,7 +140,11 @@ pub fn text(d: &Data) {
     header();
 
     for r in &d.exported {
-        row(&r.name, r.sdk.as_ref(), r.solang.as_ref());
+        row(
+            &r.name,
+            r.sdk.as_ref().map(|x| &x.0),
+            r.solang.as_ref().map(|x| &x.0),
+        );
     }
 
     let [(s, s_n), (l, l_n)] = &d.internal;
@@ -104,12 +153,47 @@ pub fn text(d: &Data) {
         row(&format!("{s_n}│{l_n} internal"), Some(s), Some(l));
     }
 
+    // The code each export can reach, through the functions it calls.
+    let w = d
+        .exported
+        .iter()
+        .map(|r| r.name.len())
+        .fold("unreachable".len(), usize::max);
+    println!();
+    println!(
+        "{:<w$} {:>R$} {:>R$} {:>R$} {:>R$} {:>R$}",
+        "reaches", "sdk fns", "sol fns", "sdk bytes", "sol bytes", "diff"
+    );
+    let reach = |name: &str, a: Option<Reach>, b: Option<Reach>| {
+        let (sf, lf, _) = super::cells(a.map(|x| x.functions), b.map(|x| x.functions));
+        let (sb, lb, db) = super::cells(a.map(|x| x.bytes), b.map(|x| x.bytes));
+        println!("{name:<w$} {sf:>R$} {lf:>R$} {sb:>R$} {lb:>R$} {db:>R$}");
+    };
+    for r in &d.exported {
+        reach(
+            &r.name,
+            r.sdk.as_ref().map(|x| x.1),
+            r.solang.as_ref().map(|x| x.1),
+        );
+    }
+    let [us, ul] = d.unreachable;
+    reach("unreachable", Some(us), Some(ul));
+
+    let warns: Vec<String> = d.exported.iter().filter_map(guard).collect();
+    if !warns.is_empty() {
+        println!("\n{}", warns.join("\n"));
+    }
+
     if super::notes() {
         println!();
-        println!("note: each function counts only its own code, not the functions it calls");
+        println!(
+            "note: the first table counts each function's own code; reaches adds what it calls"
+        );
     }
     println!();
 }
+
+const R: usize = 10;
 
 /// A side without the function is `null`, and so is the `diff`. `internal` is `null` when
 /// neither side has internal functions, as the text then shows no row.
@@ -119,14 +203,19 @@ pub fn json(d: &Data) -> Value {
         .iter()
         .map(|r| {
             let diff = match (&r.sdk, &r.solang) {
-                (Some(s), Some(l)) => s.diff_json(l),
+                (Some((s, _)), Some((l, _))) => s.diff_json(l),
                 _ => Value::Null,
             };
             json!({
                 "function": r.name,
-                "sdk": r.sdk.as_ref().map(Metrics::json),
-                "solang": r.solang.as_ref().map(Metrics::json),
+                "sdk": r.sdk.as_ref().map(|x| x.0.json()),
+                "solang": r.solang.as_ref().map(|x| x.0.json()),
                 "diff": diff,
+                "reaches": {
+                    "sdk": r.sdk.as_ref().map(|x| reach_json(x.1)),
+                    "solang": r.solang.as_ref().map(|x| reach_json(x.1)),
+                },
+                "optimiser_warning": guard(r).is_some(),
             })
         })
         .collect();
@@ -143,7 +232,16 @@ pub fn json(d: &Data) -> Value {
         Value::Null
     };
 
-    json!({ "exported": exported, "internal": internal })
+    let [us, ul] = d.unreachable;
+    json!({
+        "exported": exported,
+        "internal": internal,
+        "unreachable": { "sdk": reach_json(us), "solang": reach_json(ul) },
+    })
+}
+
+fn reach_json(r: Reach) -> Value {
+    json!({ "functions": r.functions, "bytes": r.bytes })
 }
 
 /// Exported names from both builds, sdk order first.

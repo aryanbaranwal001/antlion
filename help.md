@@ -63,7 +63,8 @@ REPORTS
     sequence    every function called in order on one deploy, twice over
     events      the events each function emits, and the diagnostics of a failure
     opcodes     opcode histogram, bucketed by kind
-    functions   per-function size and complexity
+    functions   per-function size and complexity, the code each export reaches,
+                and a warning where the optimiser may have removed its work
     layout      declared memory, globals and tables
     all         every report above, in that order
 

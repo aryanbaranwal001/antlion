@@ -125,7 +125,9 @@ impl Report {
             Report::Sequence => "every function called in order on one deploy, twice over",
             Report::Events => "the events each function emits, and the diagnostics of a failure",
             Report::Opcodes => "opcode histogram, bucketed by kind",
-            Report::Functions => "per-function size and complexity",
+            Report::Functions => {
+                "per-function size and complexity, the code each export reaches, and a warning where the optimiser may have removed its work"
+            }
             Report::Layout => "declared memory, globals and tables",
         }
     }

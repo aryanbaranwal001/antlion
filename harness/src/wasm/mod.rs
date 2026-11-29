@@ -23,6 +23,10 @@ pub struct Contract<'a> {
     pub custom: Vec<(String, &'a [u8])>,
     /// Locally defined functions, in code-section order.
     functions: Vec<code::Function>,
+    /// The functions in the table, which an indirect call can reach, and the start
+    /// function, which the VM runs itself.
+    table_funcs: Vec<u32>,
+    start: Option<u32>,
 }
 
 impl<'a> Contract<'a> {
@@ -33,6 +37,8 @@ impl<'a> Contract<'a> {
         let mut layout = Layout::default();
         let mut spec_bytes: Option<Vec<u8>> = None;
         let mut exports = Vec::new();
+        let mut table_funcs = Vec::new();
+        let mut start = None;
         let mut custom = Vec::new();
         let mut functions = Vec::new();
 
@@ -113,8 +119,20 @@ impl<'a> Contract<'a> {
                         }
                     }
                 }
-                Payload::StartSection { range, .. } => section("start", range.len()),
-                Payload::ElementSection(r) => section("element", r.range().len()),
+                Payload::StartSection { func, range } => {
+                    section("start", range.len());
+                    start = Some(func);
+                }
+                Payload::ElementSection(r) => {
+                    section("element", r.range().len());
+                    for e in r.clone() {
+                        if let wasmparser::ElementItems::Functions(fs) = e.map_err(bad)?.items {
+                            for f in fs {
+                                table_funcs.push(f.map_err(bad)?);
+                            }
+                        }
+                    }
+                }
                 Payload::DataCountSection { range, .. } => section("data_count", range.len()),
                 Payload::DataSection(r) => {
                     section("data", r.range().len());
@@ -149,7 +167,54 @@ impl<'a> Contract<'a> {
             layout,
             custom,
             functions,
+            table_funcs,
+            start,
         })
+    }
+
+    /// The local functions that `roots` can reach, by direct calls, `ref.func`, and the
+    /// table of any function that makes an indirect call. `roots` are function indices.
+    pub fn reachable(&self, roots: &[u32]) -> Vec<&code::Function> {
+        let base = self.functions.first().map_or(0, |f| f.index);
+        let local = |i: u32| {
+            i.checked_sub(base)
+                .and_then(|k| self.functions.get(k as usize))
+        };
+        let mut seen = vec![false; self.functions.len()];
+        let mut stack: Vec<u32> = roots.to_vec();
+        while let Some(i) = stack.pop() {
+            let Some(f) = local(i) else { continue };
+            let k = (i - base) as usize;
+            if seen[k] {
+                continue;
+            }
+            seen[k] = true;
+            stack.extend(&f.callees);
+            if f.indirect {
+                stack.extend(&self.table_funcs);
+            }
+        }
+        self.functions
+            .iter()
+            .zip(seen)
+            .filter_map(|(f, s)| s.then_some(f))
+            .collect()
+    }
+
+    /// The local functions that no export and no start function can reach.
+    pub fn unreachable(&self) -> Vec<&code::Function> {
+        let mut roots: Vec<u32> = self
+            .functions
+            .iter()
+            .filter(|f| f.name.is_some())
+            .map(|f| f.index)
+            .collect();
+        roots.extend(self.start);
+        let live: Vec<u32> = self.reachable(&roots).iter().map(|f| f.index).collect();
+        self.functions
+            .iter()
+            .filter(|f| !live.contains(&f.index))
+            .collect()
     }
 
     /// Locally defined functions, in code-section order.

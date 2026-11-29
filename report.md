@@ -432,7 +432,11 @@ Second, before a number is recorded, the reports are checked for signs that code
 removed: `locals: 0` where the source has locals, a block depth of 1 where it has a loop,
 or a size close to an empty function. This caught two cases. In `struct_mem` the Rust build
 replaces the struct with its fields (F9). In `flow` it replaces the nested loop with a
-multiply (F12).
+multiply (F12). The `functions` report now runs part of this check on every pair: it warns when
+the code that one side reaches for an export is at least 5 times smaller than on the other
+side. That catches F9, but not F12, where both bodies are of about the same size; `scaling`
+shows F12 instead, as a cost that grows by `n^1.6` on the Solidity side and by `n^1.0` on the
+Rust side.
 
 ---
 

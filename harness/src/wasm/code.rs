@@ -12,6 +12,10 @@ pub struct Function {
     pub local_count: u32,
     pub locals: String,
     pub instrs: Vec<Instr>,
+    /// The functions this body names, by `call` or `ref.func`, imports included.
+    pub callees: Vec<u32>,
+    /// Whether the body makes a `call_indirect`, which can reach any function in the table.
+    pub indirect: bool,
 }
 
 impl Function {
@@ -52,13 +56,16 @@ pub fn function(
     host: &[String],
 ) -> Result<Function, String> {
     let (locals, local_count) = locals_line(body)?;
+    let (instrs, callees, indirect) = read_body(body, host)?;
     Ok(Function {
         index,
         name,
         bytes: body.range().len(),
         local_count,
         locals,
-        instrs: read_body(body, host)?,
+        instrs,
+        callees,
+        indirect,
     })
 }
 
@@ -87,16 +94,28 @@ fn locals_line(body: &wasmparser::FunctionBody) -> Result<(String, u32), String>
 /// Read the instruction stream, tagging each with its nesting depth.
 ///
 /// A call is written `Call N`, and a call to an imported function also names the host
-/// function, e.g. `Call 3 ; put_contract_data`.
-fn read_body(body: &wasmparser::FunctionBody, host: &[String]) -> Result<Vec<Instr>, String> {
+/// function, e.g. `Call 3 ; put_contract_data`. Also returns the functions the body names
+/// and whether it makes an indirect call.
+fn read_body(
+    body: &wasmparser::FunctionBody,
+    host: &[String],
+) -> Result<(Vec<Instr>, Vec<u32>, bool), String> {
     let bad = |e: wasmparser::BinaryReaderError| format!("malformed function body: {e}");
     let mut reader = body.get_operators_reader().map_err(bad)?;
 
     let mut out = Vec::new();
     let mut depth = 0usize;
+    let mut callees = Vec::new();
+    let mut indirect = false;
 
     while !reader.eof() {
         let op = reader.read().map_err(bad)?;
+        match op {
+            wasmparser::Operator::Call { function_index }
+            | wasmparser::Operator::RefFunc { function_index } => callees.push(function_index),
+            wasmparser::Operator::CallIndirect { .. } => indirect = true,
+            _ => {}
+        }
 
         let text = match op {
             wasmparser::Operator::Call { function_index } => {
@@ -122,7 +141,7 @@ fn read_body(body: &wasmparser::FunctionBody, host: &[String]) -> Result<Vec<Ins
             depth += 1;
         }
     }
-    Ok(out)
+    Ok((out, callees, indirect))
 }
 
 /// A value type's spec name.

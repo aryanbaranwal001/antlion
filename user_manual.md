@@ -768,6 +768,23 @@ Byte counts are only comparable within one contract. Adding a function to a cont
 change the existing rows, because the compiler moves shared code into helpers and merges
 identical ones.
 
+Each row counts only the function's own body. Most of an export's work can be in helper
+functions, so a second table, `reaches`, gives for each export the functions it can reach
+(`fns`, itself included) and their bytes. The reach follows every `call` and `ref.func`,
+and from a function that makes a `call_indirect`, every function in the table. Its last
+row, `unreachable`, is the code that no export and no start function can reach. That code
+is waste: the network parses it at upload, and the contract pays rent for it.
+
+When the code one side reaches for an export is at least 5 times smaller than on the
+other side, a `[warn]` line names the export. This is a sign that the optimiser removed the
+function's work, so the export no longer measures what it was written for (F9). It can
+also be a real difference, such as a build that passes bytes to the host as one object
+while the other copies them, so read the code before you trust either side. This check
+cannot see a loop that one side runs and the other side reduces to one value (F12),
+because both bodies can be of about the same size; `scaling` shows that case, as a cost
+that grows much faster on one side. In `flow`, `nested` grows by `n^1.6` on the solang side
+and by `n^1.0` on the sdk side.
+
 ### layout
 
 The linear memory pages, tables and globals each module declares.
