@@ -1,6 +1,9 @@
 use soroban_env_host::{
-    Env, EnvBase, Host, HostError, I64Val, U64Val, Val,
-    xdr::{Limited, Limits, ReadXdr, ScSpecEntry, ScSpecTypeDef},
+    Env, EnvBase, Host, HostError, I64Val, TryFromVal, U64Val, Val,
+    xdr::{
+        AccountId, Limited, Limits, PublicKey, ReadXdr, ScAddress, ScSpecEntry, ScSpecTypeDef,
+        ScVal, Uint256,
+    },
 };
 use std::io::Cursor;
 
@@ -411,6 +414,13 @@ fn arg_val(
         }
 
         (St::Void, _) => Val::VOID.to_val(),
+        // A second address, an account that is not the caller, so code that compares two
+        // addresses or keys a mapping by one sees two different ones.
+        (St::Address, Large) => {
+            let other =
+                ScAddress::Account(AccountId(PublicKey::PublicKeyTypeEd25519(Uint256([7; 32]))));
+            Val::try_from_val(host, &ScVal::Address(other))?
+        }
         (St::Address, _) => self_addr,
 
         (St::Bool, Small | Bound) => Val::from_bool(true).to_val(),

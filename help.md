@@ -77,7 +77,8 @@ INPUTS
     0 to 64.
 
     small       values that ride inline in the 56 bit Val payload
-    large       values past the payload, passed as object handles
+    large       values past the payload, passed as object handles, and a
+                second address
     bound       the largest inline value, and type extremes
     neg         negatives, zeros and empties
 

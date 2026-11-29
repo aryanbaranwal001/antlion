@@ -362,8 +362,8 @@ with each of four value classes:
 
 | Class | Values |
 |---|---|
-| `small` | small enough to fit inside the 56 bit `Val` payload |
-| `large` | too big for the payload, so the host passes them as object handles |
+| `small` | small enough to fit inside the 56 bit `Val` payload; an address is the contract's own |
+| `large` | too big for the payload, so the host passes them as object handles; an address is a second account, not the caller |
 | `bound` | the largest value that fits in the payload, and each type's limits: `u32::MAX`, `i32::MIN`, `u128::MAX`, `i128::MIN` and the 256 bit limits |
 | `neg` | negatives, zeros and empty values; for `i64`, `i64::MIN` |
 
