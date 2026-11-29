@@ -312,11 +312,17 @@ differently, before you read any code.
 ### interface
 
 Every exported function with its argument and return types, read from the module's
-`contractspecv0` section.
+`contractspecv0` sections. A module can have more than one; they are joined in file order,
+as `meta` reads them.
 
 These are the Soroban types callers see. Inside the WebAssembly every argument and return
 value is an `i64`, so a difference here is in what each side tells callers, not in the
 code.
+
+Then the spec is checked against the module's export section, on each side. A `[warn]`
+line names each spec function that the module does not export, because a call to it
+fails, and each exported function that the spec does not declare, because no client
+knows about that code. When the two agree, there is no line.
 
 ### meta
 

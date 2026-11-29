@@ -40,7 +40,7 @@ REPORTS
     size        total wasm byte size
     sections    per-section byte breakdown
     imports     which host functions each side imports
-    interface   every exported function's signature
+    interface   every exported function's signature, checked against the exports
     meta        the protocol each build needs, its metadata text, and every type,
                 error and event its spec declares
     returns     what each function answers, side by side

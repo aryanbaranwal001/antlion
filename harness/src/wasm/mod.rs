@@ -13,8 +13,10 @@ pub struct Contract<'a> {
     pub sections: Vec<Section>,
     /// Every import, of every kind.
     pub imports: Vec<(String, String)>,
-    /// Function signatures from `contractspecv0`.
+    /// Function signatures from every `contractspecv0` section, joined in file order.
     pub interface: spec::Interface,
+    /// The names of the exported functions, in export order.
+    pub exports: Vec<String>,
     /// What the VM allocates at instantiation.
     pub layout: Layout,
     /// Every custom section's name and contents, in file order.
@@ -29,7 +31,8 @@ impl<'a> Contract<'a> {
         let mut sections = Vec::new();
         let mut imports = Vec::new();
         let mut layout = Layout::default();
-        let mut spec_bytes: Option<&[u8]> = None;
+        let mut spec_bytes: Option<Vec<u8>> = None;
+        let mut exports = Vec::new();
         let mut custom = Vec::new();
         let mut functions = Vec::new();
 
@@ -106,6 +109,7 @@ impl<'a> Contract<'a> {
                         let e = e.map_err(bad)?;
                         if matches!(e.kind, wasmparser::ExternalKind::Func) {
                             exported.insert(e.index, e.name.to_string());
+                            exports.push(e.name.to_string());
                         }
                     }
                 }
@@ -125,8 +129,10 @@ impl<'a> Contract<'a> {
                 }
                 Payload::CustomSection(r) => {
                     section(&format!("custom:{}", r.name()), r.range().len());
-                    if r.name() == "contractspecv0" && spec_bytes.is_none() {
-                        spec_bytes = Some(r.data());
+                    if r.name() == "contractspecv0" {
+                        spec_bytes
+                            .get_or_insert_with(Vec::new)
+                            .extend_from_slice(r.data());
                     }
                     custom.push((r.name().to_string(), r.data()));
                 }
@@ -138,7 +144,8 @@ impl<'a> Contract<'a> {
             wasm,
             sections,
             imports,
-            interface: spec::parse(spec_bytes)?,
+            interface: spec::parse(spec_bytes.as_deref())?,
+            exports,
             layout,
             custom,
             functions,

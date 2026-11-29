@@ -101,7 +101,7 @@ impl Report {
             Report::Size => "total wasm byte size",
             Report::Sections => "per-section byte breakdown",
             Report::Imports => "which host functions each side imports",
-            Report::Interface => "every exported function's signature",
+            Report::Interface => "every exported function's signature, checked against the exports",
             Report::Meta => {
                 "the protocol each build needs, its metadata text, and every type, error and event its spec declares"
             }
@@ -281,8 +281,8 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
             Report::Interface => emit(
                 r.name(),
                 interface::collect(&sdk, &solang),
-                |d| interface::text(d),
-                |d| interface::json(d),
+                interface::text,
+                interface::json,
                 out,
             ),
             Report::Meta => emit(

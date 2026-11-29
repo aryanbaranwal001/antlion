@@ -9,20 +9,59 @@ pub struct Row {
     solang: Option<String>,
 }
 
-pub fn collect(sdk: &Contract, solang: &Contract) -> Vec<Row> {
-    fn_names(sdk, solang)
+/// Where one side's exports and its spec disagree.
+#[derive(Default)]
+struct Mismatch {
+    /// Spec functions the module does not export: a call to one fails.
+    not_exported: Vec<String>,
+    /// Exported functions the spec does not declare: code no client knows about.
+    not_in_spec: Vec<String>,
+}
+
+pub struct Data {
+    rows: Vec<Row>,
+    sdk: Mismatch,
+    solang: Mismatch,
+}
+
+pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
+    let rows = fn_names(sdk, solang)
         .into_iter()
         .map(|f| Row {
             sdk: sig_for(sdk, &f),
             solang: sig_for(solang, &f),
             name: f,
         })
-        .collect()
+        .collect();
+    Data {
+        rows,
+        sdk: mismatch(sdk),
+        solang: mismatch(solang),
+    }
 }
 
-/// Each function's signature on both sides.
-pub fn text(rows: &[Row]) {
+fn mismatch(c: &Contract) -> Mismatch {
+    let spec: Vec<&String> = c.interface.funcs.iter().map(|f| &f.name).collect();
+    Mismatch {
+        not_exported: spec
+            .iter()
+            .filter(|n| !c.exports.contains(n))
+            .map(|n| n.to_string())
+            .collect(),
+        not_in_spec: c
+            .exports
+            .iter()
+            .filter(|e| !spec.contains(e))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Each function's signature on both sides, then any export the spec and the module
+/// disagree on.
+pub fn text(d: &Data) {
     super::banner("contract interface");
+    let rows = &d.rows;
 
     let shown = |s: &Option<String>| s.clone().unwrap_or_else(|| "—".to_string());
     let rows: Vec<(String, String)> = rows
@@ -44,6 +83,25 @@ pub fn text(rows: &[Row]) {
         println!("{s:<w$}  {l}");
     }
 
+    let mut lines = Vec::new();
+    for (side, m) in [("sdk", &d.sdk), ("solang", &d.solang)] {
+        if !m.not_exported.is_empty() {
+            lines.push(format!(
+                "[warn] {side}: in the spec but not exported: {}",
+                m.not_exported.join(", ")
+            ));
+        }
+        if !m.not_in_spec.is_empty() {
+            lines.push(format!(
+                "[warn] {side}: exported but not in the spec: {}",
+                m.not_in_spec.join(", ")
+            ));
+        }
+    }
+    if !lines.is_empty() {
+        println!("\n{}", lines.join("\n"));
+    }
+
     if super::notes() {
         println!();
         println!("note: these are the soroban types, read from contractspecv0");
@@ -51,10 +109,15 @@ pub fn text(rows: &[Row]) {
     println!();
 }
 
-pub fn json(rows: &[Row]) -> Value {
-    rows.iter()
-        .map(|r| json!({ "name": r.name, "sdk": r.sdk, "solang": r.solang }))
-        .collect()
+pub fn json(d: &Data) -> Value {
+    let side =
+        |m: &Mismatch| json!({ "not_exported": m.not_exported, "not_in_spec": m.not_in_spec });
+    json!({
+        "functions": d.rows.iter()
+            .map(|r| json!({ "name": r.name, "sdk": r.sdk, "solang": r.solang }))
+            .collect::<Vec<_>>(),
+        "exports": { "sdk": side(&d.sdk), "solang": side(&d.solang) },
+    })
 }
 
 /// Function names from both contracts, sdk order first.
