@@ -79,11 +79,12 @@ antlion --compare scalar_id --report all --json
 antlion --compare scalar_id --report all --bare
 ```
 
-`--detail` and `--dump` change only the report right before them: `cost --detail`,
-`opcodes --detail` or `opcodes --dump`. To change both `cost` and `opcodes`, give each one
-its own flag. After any other report, or after `all`, they are an error. To run every
-report with the details of one, name it after `all`: `--report all cost --detail`. See
-[opcodes](#opcodes) and [cost](#cost).
+`--detail`, `--dump` and `--combine` change only the report right before them:
+`cost --detail`, `opcodes --detail`, `opcodes --dump` or `returns --combine`. To change more
+than one report, give each one its own flag. After any other report, or after `all`, they
+are an error. To run every report with the details of one, name it after `all`:
+`--report all cost --detail`. See [opcodes](#opcodes), [cost](#cost) and
+[returns](#returns).
 
 `--json`, `--bare` and `--jobs <n>` come after the report names, in any order.
 `--json` prints the same results as JSON; see [JSON output](#json-output). `--bare` leaves
@@ -136,9 +137,10 @@ and `Ctrl+R` does not run it.
 **The suggestions.** The pane on the right lists every word that can come at the cursor,
 in the order the CLI takes them: a command first, then the pairs after `--compare` (or the
 pair folders after `--build`), then `--report`, then the reports, then `--json`, `--bare` and `--jobs`.
-A word you already typed is not suggested again. `--detail` and `--dump` show only right
-after the report they change: both after `opcodes`, and `--detail` after `cost`. After
-`all`, only `cost` and `opcodes` are suggested, so that you can give them a flag. The word you are
+A word you already typed is not suggested again. `--detail`, `--dump` and `--combine` show
+only right after the report they change: `--detail` and `--dump` after `opcodes`,
+`--detail` after `cost`, and `--combine` after `returns`. After `all`, only `returns`,
+`cost` and `opcodes` are suggested, so that you can give them a flag. The word you are
 typing filters the list with fuzzy search: the letters must come in order, with gaps
 allowed, so `stc` finds `struct_class`. The best match comes first. `Enter` puts in the
 suggestion under the cursor and a space after it, so the next words show at once.
@@ -366,6 +368,17 @@ with each of four value classes:
 | `large` | too big for the payload, so the host passes them as object handles; an address is a second account, not the caller |
 | `bound` | the largest value that fits in the payload, and each type's limits: `u32::MAX`, `i32::MIN`, `u128::MAX`, `i128::MIN` and the 256 bit limits |
 | `neg` | negatives, zeros and empty values; for `i64`, `i64::MIN` |
+
+With `--combine` right after `returns` (`--report returns --combine`), a function with two
+or more arguments is also called with a class of its own for each argument. Many bugs need
+two different edge values together, such as `a = i32::MIN` with `b = -1` for a division,
+and no single class gives that pair. A function with two or three arguments gets every
+combination that the four rows above do not cover: 12 rows for two arguments, 60 for
+three. A function with more gets a pairwise set: each two classes appear together, for
+each two arguments, in at least one row. A combined row is named by one letter for each
+argument, in order: `s` for `small`, `l` for `large`, `b` for `bound` and `n` for `neg`. So
+`bn` is a `bound` first argument and a `neg` second one. The JSON has the same rows, with
+the same names in `input`.
 
 A function that takes a struct is also called with four malformed versions of it, every
 other argument at `small`:

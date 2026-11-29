@@ -24,16 +24,20 @@ pub struct Compare {
     pub cost: Mode,
     /// How `opcodes` is shown, from `opcodes --detail` or `opcodes --dump`.
     pub opcodes: Mode,
+    /// Which rows `returns` runs: `Combine`, from `returns --combine`, adds the combined
+    /// classes.
+    pub returns: Mode,
     /// Threads for the reports that call contracts. `None` leaves the choice to `compare`.
     pub jobs: Option<usize>,
 }
 
-/// How `cost` or `opcodes` is shown. The flag comes right after its report.
+/// How `cost`, `opcodes` or `returns` is shown. The flag comes right after its report.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Totals,
     Detail,
     Dump,
+    Combine,
 }
 
 /// Read the arguments, without the program name.
@@ -60,7 +64,7 @@ pub fn parse(args: &[String]) -> Result<Command> {
 fn compare(args: &[String]) -> Result<Compare> {
     let names: Vec<&str> = Report::ALL.iter().map(|r| r.name()).collect();
     let usage = format!(
-        "[err] usage: --compare <name>... --report {}|all [--json] [--bare] [--jobs <n>]; cost takes --detail and opcodes takes --detail or --dump, right after it",
+        "[err] usage: --compare <name>... --report {}|all [--json] [--bare] [--jobs <n>]; cost takes --detail, opcodes takes --detail or --dump, and returns takes --combine, right after it",
         names.join("|")
     );
 
@@ -112,13 +116,14 @@ fn compare(args: &[String]) -> Result<Compare> {
 
     // Every name is checked before any pair is read, so a wrong one stops the run before
     // any output.
-    // `--detail` and `--dump` change only the report right before them.
-    let (mut parsed, mut cost, mut opcodes) = (Vec::new(), None, None);
+    // `--detail`, `--dump` and `--combine` change only the report right before them.
+    let (mut parsed, mut cost, mut opcodes, mut returns) = (Vec::new(), None, None, None);
     for (i, r) in reports.iter().enumerate() {
         let flag = match r.as_str() {
             "all" => continue,
             "--detail" => Mode::Detail,
             "--dump" => Mode::Dump,
+            "--combine" => Mode::Combine,
             _ => {
                 parsed.push(Report::parse(r)?);
                 continue;
@@ -126,10 +131,11 @@ fn compare(args: &[String]) -> Result<Compare> {
         };
         let slot = match (i.checked_sub(1).map(|j| reports[j].as_str()), flag) {
             (Some("cost"), Mode::Detail) => &mut cost,
-            (Some("opcodes"), _) => &mut opcodes,
+            (Some("opcodes"), Mode::Detail | Mode::Dump) => &mut opcodes,
+            (Some("returns"), Mode::Combine) => &mut returns,
             _ => {
                 return Err(Error::usage(format!(
-                    "`{r}` must come right after the report it changes: `cost --detail`, `opcodes --detail` or `opcodes --dump`\n{usage}"
+                    "`{r}` must come right after the report it changes: `cost --detail`, `opcodes --detail`, `opcodes --dump` or `returns --combine`\n{usage}"
                 )));
             }
         };
@@ -154,6 +160,7 @@ fn compare(args: &[String]) -> Result<Compare> {
         bare,
         cost: cost.unwrap_or(Mode::Totals),
         opcodes: opcodes.unwrap_or(Mode::Totals),
+        returns: returns.unwrap_or(Mode::Totals),
         jobs,
     })
 }
@@ -265,6 +272,15 @@ mod tests {
         let c = compare_of("--compare flow --report all cost --detail");
         assert_eq!(c.reports, Report::ALL);
         assert_eq!(c.cost, Mode::Detail);
+
+        let c = compare_of("--compare flow --report returns --combine cost --detail");
+        assert_eq!((c.returns, c.cost), (Mode::Combine, Mode::Detail));
+        assert_eq!(
+            compare_of("--compare flow --report returns").returns,
+            Mode::Totals
+        );
+        assert!(is_usage("--compare flow --report cost --combine"));
+        assert!(is_usage("--compare flow --report returns --detail"));
 
         // A flag after any other report, or after `all`, changes nothing it could name.
         assert!(is_usage("--compare flow --report cost scaling --detail"));

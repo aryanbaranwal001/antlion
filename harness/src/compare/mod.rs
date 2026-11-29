@@ -296,7 +296,7 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
             ),
             Report::Returns => emit(
                 r.name(),
-                returns::collect(&sdk, &solang),
+                returns::collect(&sdk, &solang, args.returns == Mode::Combine),
                 |d| returns::text(name, d),
                 returns::json,
                 out,

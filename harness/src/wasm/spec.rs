@@ -238,6 +238,105 @@ pub fn build_args(
         .collect()
 }
 
+/// Arguments with a class of its own for each input, in order.
+pub fn build_mixed(
+    host: &Host,
+    self_addr: Val,
+    iface: &Interface,
+    inputs: &[ScSpecTypeDef],
+    kinds: &[Inputs],
+) -> Result<Vec<Val>, HostError> {
+    inputs
+        .iter()
+        .zip(kinds)
+        .map(|(t, &kind)| arg_val(host, self_addr, iface, t, kind))
+        .collect()
+}
+
+/// The combinations of classes for `n` arguments that the four rows of one class each do
+/// not cover. For 2 or 3 arguments, every combination; for more, a pairwise set, where
+/// each two classes appear together for each two arguments at least once.
+pub fn combinations(n: usize) -> Vec<Vec<Inputs>> {
+    if n < 2 {
+        return Vec::new();
+    }
+    let k = ALL_INPUTS.len();
+    let decode = |mut c: usize| {
+        let mut v = vec![ALL_INPUTS[0]; n];
+        for slot in v.iter_mut().rev() {
+            *slot = ALL_INPUTS[c % k];
+            c /= k;
+        }
+        v
+    };
+    let index = |i: Inputs| ALL_INPUTS.iter().position(|&x| x == i).unwrap_or(0);
+    let same = |v: &[Inputs]| v.iter().all(|&x| x == v[0]);
+    if n <= 3 {
+        return (0..k.pow(n as u32))
+            .map(decode)
+            .filter(|v| !same(v))
+            .collect();
+    }
+
+    // Every (argument a, class x, argument b, class y) with a before b, not yet covered.
+    let pairs = |v: &[Inputs]| {
+        let mut out = Vec::new();
+        for a in 0..n {
+            for b in a + 1..n {
+                out.push((a, index(v[a]), b, index(v[b])));
+            }
+        }
+        out
+    };
+    let mut todo = std::collections::BTreeSet::new();
+    for a in 0..n {
+        for b in a + 1..n {
+            for x in 0..k {
+                for y in 0..k {
+                    todo.insert((a, x, b, y));
+                }
+            }
+        }
+    }
+    // The one class rows already cover their own pairs.
+    for &i in &ALL_INPUTS {
+        for p in pairs(&vec![i; n]) {
+            todo.remove(&p);
+        }
+    }
+    // Greedy: take the combination that covers the most pairs still open, the first one on
+    // a tie, until none is open.
+    let all: Vec<Vec<Inputs>> = (0..k.pow(n as u32)).map(decode).collect();
+    let mut out = Vec::new();
+    while !todo.is_empty() {
+        let best = all
+            .iter()
+            .max_by_key(|v| {
+                let covered = pairs(v).iter().filter(|p| todo.contains(*p)).count();
+                (covered, std::cmp::Reverse(index(v[0])))
+            })
+            .expect("there is at least one combination")
+            .clone();
+        for p in pairs(&best) {
+            todo.remove(&p);
+        }
+        out.push(best);
+    }
+    out
+}
+
+impl Inputs {
+    /// One letter for the class, as a combined row names each argument's class.
+    pub fn letter(self) -> char {
+        match self {
+            Inputs::Small => 's',
+            Inputs::Large => 'l',
+            Inputs::Bound => 'b',
+            Inputs::Neg => 'n',
+        }
+    }
+}
+
 /// Whether any input can carry a size: a 32 or 64 bit integer, or a list.
 pub fn sizable(inputs: &[ScSpecTypeDef]) -> bool {
     use ScSpecTypeDef as St;
@@ -557,4 +656,36 @@ fn type_name(t: &ScSpecTypeDef) -> String {
         Udt(u) => return u.name.to_utf8_string_lossy(),
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combinations_cover_every_pair() {
+        assert!(combinations(1).is_empty());
+        assert_eq!(combinations(2).len(), 12);
+        assert_eq!(combinations(3).len(), 60);
+
+        for n in 4..=6 {
+            let mut rows = combinations(n);
+            assert!(rows.len() < 4usize.pow(n as u32) - 4);
+            rows.extend(ALL_INPUTS.iter().map(|&i| vec![i; n]));
+            for a in 0..n {
+                for b in a + 1..n {
+                    for &x in &ALL_INPUTS {
+                        for &y in &ALL_INPUTS {
+                            assert!(
+                                rows.iter().any(|r| r[a] == x && r[b] == y),
+                                "n = {n}: arguments {a} and {b} never get {} and {}",
+                                x.label(),
+                                y.label()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

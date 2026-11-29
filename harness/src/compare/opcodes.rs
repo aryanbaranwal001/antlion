@@ -82,7 +82,7 @@ pub fn text(sdk: &Contract, solang: &Contract, mode: Mode) {
     match mode {
         Mode::Detail => detail(&collect(sdk, solang)),
         Mode::Dump => dump(sdk, solang),
-        Mode::Totals => default(&collect(sdk, solang)),
+        Mode::Totals | Mode::Combine => default(&collect(sdk, solang)),
     }
 }
 

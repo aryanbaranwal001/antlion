@@ -32,6 +32,10 @@ OPTIONS
     --detail              right after opcodes or cost; opcodes: break each bucket
                           into its opcodes; cost: add what each cost type charged
     --dump                right after opcodes only: side-by-side disassembly
+    --combine             right after returns only: also call each function of
+                          two or more arguments with a class of its own for each
+                          argument, every combination for 2 or 3 and a pairwise
+                          set for more
     --jobs <n>            threads for the reports that call contracts; default 4,
                           or fewer on a machine with fewer cores
 
@@ -119,15 +123,17 @@ EXAMPLES
     antlion --compare scalar_id scalar_math --report size returns
     antlion --compare flow --report opcodes --dump
     antlion --compare flow --report cost --detail scaling opcodes --detail
+    antlion --compare scalar_math --report returns --combine
     antlion --compare scalar_id --report all --json
     antlion --compare scalar_id --report all --bare
 
 NOTES
 
     --compare reads out/<name>/{sdk,solang}.wasm, so run --build first.
-    --detail and --dump change only the report right before them: cost --detail,
-    opcodes --detail or opcodes --dump. To change both cost and opcodes, give each
-    its own flag. After any other report, or after all, they are an error.
+    --detail, --dump and --combine change only the report right before them:
+    cost --detail, opcodes --detail, opcodes --dump or returns --combine. To
+    change more than one report, give each its own flag. After any other report,
+    or after all, they are an error.
     --json, --bare and --jobs <n> come after the report names, in any order.
     The results are the same for every --jobs value.
     --bare changes only the text reports; the JSON is the same with or without it.

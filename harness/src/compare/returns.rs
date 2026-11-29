@@ -52,7 +52,7 @@ enum Item {
     Unsupported(String),
     Row {
         func: String,
-        input: &'static str,
+        input: String,
         sdk: Answer,
         solang: Answer,
         verdict: &'static str,
@@ -73,12 +73,16 @@ pub struct Data {
 ///
 /// Each function is called once for each of the four value classes, plus the `authed`,
 /// malformed struct and `badarg` rows where they apply.
-pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
+///
+/// With `combine`, a function with two or more arguments is also called with a class of its
+/// own for each argument: every combination for two or three arguments, and a pairwise set
+/// for more.
+pub fn collect(sdk: &Contract, solang: &Contract, combine: bool) -> Data {
     let (sw, lw, iface) = (sdk.wasm, solang.wasm, &sdk.interface);
     let parts: Vec<Data> = iface
         .funcs
         .par_iter()
-        .map(|f| one(sw, lw, iface, f))
+        .map(|f| one(sw, lw, iface, f, combine))
         .collect();
 
     let mut d = Data {
@@ -98,7 +102,13 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
 }
 
 /// Every row of one function.
-fn one(sdk: &[u8], solang: &[u8], iface: &spec::Interface, f: &spec::FnSpec) -> Data {
+fn one(
+    sdk: &[u8],
+    solang: &[u8],
+    iface: &spec::Interface,
+    f: &spec::FnSpec,
+    combine: bool,
+) -> Data {
     let mut d = Data {
         no_spec: false,
         items: Vec::new(),
@@ -117,6 +127,17 @@ fn one(sdk: &[u8], solang: &[u8], iface: &spec::Interface, f: &spec::FnSpec) -> 
         let s = invoke(sdk, &f.name, false, args);
         let l = invoke(solang, &f.name, false, args);
         d.row(&f.name, kind.label(), &s, &l);
+    }
+
+    // Each argument with a class of its own, named by one letter per argument.
+    if combine {
+        for kinds in spec::combinations(f.inputs.len()) {
+            let args = |h: &Host, addr| spec::build_mixed(h, addr, iface, &f.inputs, &kinds);
+            let s = invoke(sdk, &f.name, false, args);
+            let l = invoke(solang, &f.name, false, args);
+            let label: String = kinds.iter().map(|k| k.letter()).collect();
+            d.row(&f.name, &label, &s, &l);
+        }
     }
 
     // Every other row runs with no authorization, so `require_auth` fails. This one
@@ -156,7 +177,7 @@ impl Data {
     fn row(
         &mut self,
         func: &str,
-        input: &'static str,
+        input: &str,
         s: &Result<ScVal, HostError>,
         l: &Result<ScVal, HostError>,
     ) {
@@ -181,7 +202,7 @@ impl Data {
 
         self.items.push(Item::Row {
             func: func.to_string(),
-            input,
+            input: input.to_string(),
             sdk: Answer::of(s),
             solang: Answer::of(l),
             verdict,

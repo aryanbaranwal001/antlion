@@ -117,6 +117,7 @@ fn compare(rest: &[&str], pairs: &[Pair]) -> Vec<Suggestion> {
         _ if flag.is_some() => &[],
         Some(&"opcodes") => &["--detail", "--dump"],
         Some(&"cost") => &["--detail"],
+        Some(&"returns") => &["--combine"],
         _ => &[],
     };
     out.extend(mode.iter().map(|f| suggestion(f, What::Flag)));
@@ -125,7 +126,7 @@ fn compare(rest: &[&str], pairs: &[Pair]) -> Vec<Suggestion> {
         let names = Report::ALL
             .iter()
             .map(|r| r.name())
-            .filter(|n| !reports.contains(&"all") || *n == "cost" || *n == "opcodes");
+            .filter(|n| !reports.contains(&"all") || matches!(*n, "cost" | "opcodes" | "returns"));
         let all = reports.is_empty().then_some("all");
         out.extend(
             names
@@ -269,7 +270,7 @@ mod tests {
 
         assert_eq!(
             texts("--compare flow --report all "),
-            ["cost", "opcodes", "--json", "--bare", "--jobs"]
+            ["returns", "cost", "opcodes", "--json", "--bare", "--jobs"]
         );
         assert_eq!(
             texts("--compare flow --report cost --json "),
@@ -307,6 +308,9 @@ mod tests {
         );
         let t = texts("--compare flow --report opcodes --dump cost ");
         assert_eq!(t[0], "--detail");
+        // After returns, only --combine fits.
+        let t = texts("--compare flow --report returns ");
+        assert_eq!(t[..2], ["--combine", "size"]);
     }
 
     fn details_of(before: &str) -> (String, Vec<String>) {
