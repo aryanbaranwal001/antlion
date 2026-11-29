@@ -65,7 +65,8 @@ REPORTS
                 each input where a side fails
     ttl         how long each entry lives, the rent of the deploy and of each
                 call, and what each side does once its entries expire
-    sequence    every function called in order on one deploy, twice over
+    sequence    every function called in order on one deploy, twice over, with
+                every getter compared after each step
     events      the events each function emits, and the diagnostics of a failure
     opcodes     opcode histogram, bucketed by kind
     functions   per-function size and complexity, the code each export reaches,

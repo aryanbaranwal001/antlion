@@ -716,16 +716,30 @@ sides did: `both`, `none`, `sdk` or `solang`.
 | `solang failed` | only the Solidity build failed |
 | `both failed` | both builds failed, with the same error |
 | `errors differ` | both builds failed, each with a different error; both are printed in full underneath |
+| `state differs` | the same value, but a getter answers differently on the two sides after the step |
 
 On a step that is not `same`, both answers are printed in full, with the storage each side
 holds after the step.
+
+A wrong write shows only when something reads it, and the next read can be many steps
+later, or not in the sequence at all. So after each step, every getter is called, and its
+answers on the two sides must agree. Together the getters give a view of the state that
+does not depend on the layout. A getter is a function whose every step, in a first run of
+the sequence, answered on both sides and changed nothing. Each getter call runs on a fresh
+host that holds a copy of the ledger, so it cannot change the sequence. A getter that
+answers differently after a step is printed under it, with both answers, as
+`getter get: sdk 1u32, solang 0u32`. If a getter call wrote to the copy, its answer ends
+with `(wrote)`. The last lines name the getters and count the steps that left a different
+state.
 
 A failed call writes nothing. So after a step that failed on one side only, the two sides
 hold different data, and later steps can disagree for that reason alone. When this
 happens, the last lines say so.
 
 In `--json`, each step has its `step` and `round` numbers, the `function`, the `verdict`,
-and for each side the answer (`ok` or `err`), `changed`, and the `storage` after the step.
+and for each side the answer (`ok` or `err`), `changed`, the `storage` after the step, and
+`views`, what each getter answered after it. Each step also lists `views_differ`, and the
+top level has `getters` and `state_differs`.
 As in `returns`, `errors_differ` counts the steps that failed on both sides with different
 errors.
 

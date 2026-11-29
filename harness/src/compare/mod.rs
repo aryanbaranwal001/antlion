@@ -124,7 +124,9 @@ impl Report {
             Report::Ttl => {
                 "how long each entry lives, the rent of the deploy and of each call, and what each side does once its entries expire"
             }
-            Report::Sequence => "every function called in order on one deploy, twice over",
+            Report::Sequence => {
+                "every function called in order on one deploy, twice over, with every getter compared after each step"
+            }
             Report::Events => "the events each function emits, and the diagnostics of a failure",
             Report::Opcodes => "opcode histogram, bucketed by kind",
             Report::Functions => {

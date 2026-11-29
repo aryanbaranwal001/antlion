@@ -260,8 +260,8 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
     }
 }
 
-/// The ledger as it is after the deploy.
-struct Snapshot(BTreeMap<LedgerKey, EntryWithLiveUntil>);
+/// The ledger as it is at one moment, such as after the deploy.
+pub(super) struct Snapshot(pub(super) BTreeMap<LedgerKey, EntryWithLiveUntil>);
 
 impl SnapshotSource for Snapshot {
     fn get(&self, key: &Rc<LedgerKey>) -> Result<Option<EntryWithLiveUntil>, HostError> {
