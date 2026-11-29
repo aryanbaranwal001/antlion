@@ -1,6 +1,9 @@
 use rayon::prelude::*;
 use serde_json::{Value, json};
-use soroban_env_host::{Host, HostError, TryFromVal, Val, xdr::ScVal};
+use soroban_env_host::{
+    Host, HostError, TryFromVal, Val,
+    xdr::{ScSpecTypeDef, ScVal},
+};
 
 use super::call::{Setup, deploy_and_call};
 use crate::wasm::{Contract, spec};
@@ -66,6 +69,8 @@ pub struct Data {
     differ: usize,
     /// Calls that failed on both sides, with a different error on each.
     errors_differ: usize,
+    /// Calls where a side answered a value that its own spec does not declare.
+    mismatched: usize,
 }
 
 /// Invoke every function on both builds and compare what each one answers. Cost says how
@@ -82,7 +87,21 @@ pub fn collect(sdk: &Contract, solang: &Contract, combine: bool) -> Data {
     let parts: Vec<Data> = iface
         .funcs
         .par_iter()
-        .map(|f| one(sw, lw, iface, f, combine))
+        .map(|f| {
+            // Each answer is checked against the return type of its own side's spec.
+            let out = |c: &Contract| {
+                c.interface
+                    .funcs
+                    .iter()
+                    .find(|g| g.name == f.name)
+                    .map(|g| g.output.clone().unwrap_or(ScSpecTypeDef::Void))
+            };
+            let types = Types {
+                sdk: (iface, out(sdk)),
+                solang: (&solang.interface, out(solang)),
+            };
+            one(sw, lw, iface, f, combine, &types)
+        })
         .collect();
 
     let mut d = Data {
@@ -91,14 +110,36 @@ pub fn collect(sdk: &Contract, solang: &Contract, combine: bool) -> Data {
         checked: 0,
         differ: 0,
         errors_differ: 0,
+        mismatched: 0,
     };
     for p in parts {
         d.items.extend(p.items);
         d.checked += p.checked;
         d.differ += p.differ;
         d.errors_differ += p.errors_differ;
+        d.mismatched += p.mismatched;
     }
     d
+}
+
+/// The declared return type of one function on each side, with the spec it comes from.
+/// `None` when that side does not declare the function.
+struct Types<'a> {
+    sdk: (&'a spec::Interface, Option<ScSpecTypeDef>),
+    solang: (&'a spec::Interface, Option<ScSpecTypeDef>),
+}
+
+impl Types<'_> {
+    /// Whether an answer fits its side's declared type. An error has no type to fit.
+    fn fits(
+        side: &(&spec::Interface, Option<ScSpecTypeDef>),
+        v: &Result<ScVal, HostError>,
+    ) -> bool {
+        match (&side.1, v) {
+            (Some(t), Ok(v)) => spec::fits(side.0, t, v),
+            _ => true,
+        }
+    }
 }
 
 /// Every row of one function.
@@ -108,6 +149,7 @@ fn one(
     iface: &spec::Interface,
     f: &spec::FnSpec,
     combine: bool,
+    types: &Types,
 ) -> Data {
     let mut d = Data {
         no_spec: false,
@@ -115,6 +157,7 @@ fn one(
         checked: 0,
         differ: 0,
         errors_differ: 0,
+        mismatched: 0,
     };
 
     if !spec::args_supported(iface, &f.inputs) {
@@ -126,7 +169,7 @@ fn one(
         let args = |h: &Host, addr| spec::build_args(h, addr, iface, &f.inputs, kind);
         let s = invoke(sdk, &f.name, false, args);
         let l = invoke(solang, &f.name, false, args);
-        d.row(&f.name, kind.label(), &s, &l);
+        d.row(&f.name, kind.label(), &s, &l, types);
     }
 
     // Each argument with a class of its own, named by one letter per argument.
@@ -136,7 +179,7 @@ fn one(
             let s = invoke(sdk, &f.name, false, args);
             let l = invoke(solang, &f.name, false, args);
             let label: String = kinds.iter().map(|k| k.letter()).collect();
-            d.row(&f.name, &label, &s, &l);
+            d.row(&f.name, &label, &s, &l, types);
         }
     }
 
@@ -147,7 +190,7 @@ fn one(
             |h: &Host, addr| spec::build_args(h, addr, iface, &f.inputs, spec::Inputs::Small);
         let s = invoke(sdk, &f.name, true, args);
         let l = invoke(solang, &f.name, true, args);
-        d.row(&f.name, "authed", &s, &l);
+        d.row(&f.name, "authed", &s, &l, types);
     }
 
     // A struct argument is also sent in shapes neither side should accept. Both
@@ -157,7 +200,7 @@ fn one(
             let args = |h: &Host, addr| spec::build_malformed(h, addr, iface, &f.inputs, m);
             let s = invoke(sdk, &f.name, false, args);
             let l = invoke(solang, &f.name, false, args);
-            d.row(&f.name, m.label(), &s, &l);
+            d.row(&f.name, m.label(), &s, &l, types);
         }
     }
 
@@ -167,7 +210,7 @@ fn one(
         let args = |h: &Host, addr| spec::build_wrong_arg(h, addr, iface, &f.inputs);
         let s = invoke(sdk, &f.name, false, args);
         let l = invoke(solang, &f.name, false, args);
-        d.row(&f.name, "badarg", &s, &l);
+        d.row(&f.name, "badarg", &s, &l, types);
     }
     d
 }
@@ -180,7 +223,18 @@ impl Data {
         input: &str,
         s: &Result<ScVal, HostError>,
         l: &Result<ScVal, HostError>,
+        types: &Types,
     ) {
+        // An answer that its own spec does not declare is a bug even when both sides agree.
+        let mismatch = match (Types::fits(&types.sdk, s), Types::fits(&types.solang, l)) {
+            (false, false) => Some("type mismatch"),
+            (false, true) => Some("sdk type mismatch"),
+            (true, false) => Some("solang type mismatch"),
+            (true, true) => None,
+        };
+        if mismatch.is_some() {
+            self.mismatched += 1;
+        }
         let verdict = match (s, l) {
             (Ok(a), Ok(b)) => {
                 self.checked += 1;
@@ -199,6 +253,7 @@ impl Data {
             (Err(_), Ok(_)) => "sdk failed",
             (Ok(_), Err(_)) => "solang failed",
         };
+        let verdict = mismatch.unwrap_or(verdict);
 
         self.items.push(Item::Row {
             func: func.to_string(),
@@ -241,8 +296,8 @@ pub fn text(name: &str, d: &Data) {
     // The counts come from the run, so `--bare` keeps them.
     println!();
     println!(
-        "note: {} call(s) ran on both sides, {} disagreed, {} failed with different errors",
-        d.checked, d.differ, d.errors_differ
+        "note: {} call(s) ran on both sides, {} disagreed, {} failed with different errors, {} answered a type their spec does not declare",
+        d.checked, d.differ, d.errors_differ, d.mismatched
     );
     println!();
 }
@@ -277,6 +332,7 @@ pub fn json(d: &Data) -> Value {
         "checked": d.checked,
         "disagreed": d.differ,
         "errors_differ": d.errors_differ,
+        "type_mismatches": d.mismatched,
     })
 }
 
@@ -295,7 +351,7 @@ fn row(func: &str, label: &str, s: &Answer, l: &Answer, verdict: &str) {
     // the whole point, so print both in full. Two failures with different errors count too:
     // one side may have accepted the input and failed later for another reason.
     let different_errors = !s.ok && !l.ok && s.full() != l.full();
-    if verdict == "DIFFER" || different_errors {
+    if verdict == "DIFFER" || verdict.ends_with("type mismatch") || different_errors {
         println!("{:>NAME$} ├ sdk    {}", "", s.full());
         println!("{:>NAME$} └ solang {}", "", l.full());
     }

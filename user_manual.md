@@ -407,6 +407,15 @@ Each row ends with a verdict:
 | `solang failed` | only the Solidity build failed |
 | `both failed` | both builds failed, with the same error |
 | `errors differ` | both builds failed, each with a different error; both are printed in full underneath |
+| `sdk type mismatch` | the Rust build answered a value that its own spec does not declare as the return type; both are printed in full |
+| `solang type mismatch` | the same for the Solidity build |
+| `type mismatch` | both builds answered a value that their own spec does not declare |
+
+Each answer is checked against the return type that its own side's spec declares, because a
+client that trusts the spec decodes the answer as that type. A wrong type is a bug even
+when both sides return the same value, so a type mismatch verdict comes before the others.
+A struct must be a map of exactly its fields, each of its own type. An enum, a union or an
+error type is not checked.
 
 For the malformed and `badarg` rows, a failure on both sides is the expected result, and
 `sdk failed` means the Solidity build accepted what the Rust build rejected. The error is
@@ -415,8 +424,9 @@ contract sees. `errors differ` means a caller sees a different reason for the fa
 each side: one side may report its own contract error where the other only traps, or one
 side may have accepted the input and failed later for another reason.
 
-The last lines count the calls that ran on both sides, how many of them disagreed, and how
-many failed on both sides with different errors.
+The last lines count the calls that ran on both sides, how many of them disagreed, how
+many failed on both sides with different errors, and how many answered a type that their
+spec does not declare.
 
 ### cost
 

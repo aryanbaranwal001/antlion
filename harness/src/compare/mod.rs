@@ -105,7 +105,9 @@ impl Report {
             Report::Meta => {
                 "the protocol each build needs, its metadata text, and every type, error and event its spec declares"
             }
-            Report::Returns => "what each function answers, side by side",
+            Report::Returns => {
+                "what each function answers, side by side, checked against the return type each spec declares"
+            }
             Report::Cost => {
                 "metered cost of calling each function, module cached as on chain, split into instantiate and run, on empty and on warm storage, checked at another address, ledger and time and against the network run, and the cost to fail of every call that fails at any input"
             }

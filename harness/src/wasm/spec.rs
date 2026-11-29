@@ -57,6 +57,67 @@ pub fn parse(bytes: Option<&[u8]>) -> Result<Interface, String> {
     Ok(Interface { funcs, structs })
 }
 
+/// Whether `v` is a value of the type `t` declares, as a client that trusts the spec
+/// decodes it. A struct must be a map of exactly its fields, each of its own type. An
+/// enum, a union or an error, which `Interface` does not keep, is taken as it comes.
+pub fn fits(iface: &Interface, t: &ScSpecTypeDef, v: &ScVal) -> bool {
+    use ScSpecTypeDef as St;
+    match (t, v) {
+        (St::Val, _) => true,
+        (St::Bool, ScVal::Bool(_))
+        | (St::Void, ScVal::Void)
+        | (St::Error, ScVal::Error(_))
+        | (St::U32, ScVal::U32(_))
+        | (St::I32, ScVal::I32(_))
+        | (St::U64, ScVal::U64(_))
+        | (St::I64, ScVal::I64(_))
+        | (St::Timepoint, ScVal::Timepoint(_))
+        | (St::Duration, ScVal::Duration(_))
+        | (St::U128, ScVal::U128(_))
+        | (St::I128, ScVal::I128(_))
+        | (St::U256, ScVal::U256(_))
+        | (St::I256, ScVal::I256(_))
+        | (St::Bytes, ScVal::Bytes(_))
+        | (St::String, ScVal::String(_))
+        | (St::Symbol, ScVal::Symbol(_))
+        | (St::Address, ScVal::Address(_))
+        | (St::MuxedAddress, ScVal::Address(_)) => true,
+        (St::BytesN(n), ScVal::Bytes(b)) => b.len() == n.n as usize,
+        (St::Option(_), ScVal::Void) => true,
+        (St::Option(o), v) => fits(iface, &o.value_type, v),
+        (St::Result(r), v) => fits(iface, &r.ok_type, v),
+        (St::Vec(e), ScVal::Vec(Some(items))) => {
+            items.iter().all(|x| fits(iface, &e.element_type, x))
+        }
+        (St::Map(m), ScVal::Map(Some(entries))) => entries
+            .iter()
+            .all(|e| fits(iface, &m.key_type, &e.key) && fits(iface, &m.value_type, &e.val)),
+        (St::Tuple(t), ScVal::Vec(Some(items))) => {
+            t.value_types.len() == items.len()
+                && t.value_types
+                    .iter()
+                    .zip(items.iter())
+                    .all(|(t, x)| fits(iface, t, x))
+        }
+        (St::Udt(u), v) => match struct_of(iface, &u.name.to_utf8_string_lossy()) {
+            Some(s) => match v {
+                ScVal::Map(Some(entries)) => {
+                    entries.len() == s.fields.len()
+                        && s.fields.iter().all(|(name, t)| {
+                            entries.iter().any(|e| {
+                            matches!(&e.key, ScVal::Symbol(k) if k.to_utf8_string_lossy() == *name)
+                                && fits(iface, t, &e.val)
+                        })
+                        })
+                }
+                _ => false,
+            },
+            None => true,
+        },
+        _ => false,
+    }
+}
+
 /// Human-readable signature, e.g. `add(u32, u32) -> u32`.
 pub fn sig(f: &FnSpec) -> String {
     let ins = f
@@ -661,6 +722,37 @@ fn type_name(t: &ScSpecTypeDef) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fits_checks_the_declared_type() {
+        use soroban_env_host::xdr::{ScSpecTypeOption, ScSpecTypeVec};
+        let iface = Interface {
+            funcs: Vec::new(),
+            structs: Vec::new(),
+        };
+        let t = ScSpecTypeDef::U32;
+        assert!(fits(&iface, &t, &ScVal::U32(1)));
+        assert!(!fits(&iface, &t, &ScVal::I32(-1)));
+        let opt = ScSpecTypeDef::Option(Box::new(ScSpecTypeOption {
+            value_type: Box::new(ScSpecTypeDef::U32),
+        }));
+        assert!(fits(&iface, &opt, &ScVal::Void));
+        assert!(!fits(&iface, &opt, &ScVal::Bool(true)));
+        let vec = ScSpecTypeDef::Vec(Box::new(ScSpecTypeVec {
+            element_type: Box::new(ScSpecTypeDef::U32),
+        }));
+        let items = |v: Vec<ScVal>| ScVal::Vec(Some(v.try_into().unwrap()));
+        assert!(fits(
+            &iface,
+            &vec,
+            &items(vec![ScVal::U32(1), ScVal::U32(2)])
+        ));
+        assert!(!fits(
+            &iface,
+            &vec,
+            &items(vec![ScVal::U32(1), ScVal::I32(2)])
+        ));
+    }
 
     #[test]
     fn combinations_cover_every_pair() {

@@ -47,7 +47,8 @@ REPORTS
     interface   every exported function's signature, checked against the exports
     meta        the protocol each build needs, its metadata text, and every type,
                 error and event its spec declares
-    returns     what each function answers, side by side
+    returns     what each function answers, side by side, checked against the
+                return type each spec declares
     cost        metered cost of calling each function, module cached as on chain,
                 split into instantiate and run, on empty and on warm storage,
                 checked at another address, ledger and time and against the
