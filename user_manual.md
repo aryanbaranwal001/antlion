@@ -542,7 +542,8 @@ Each function ends with one of:
 | Line | Means |
 |---|---|
 | `layout: same` | both sides stored exactly the same entries |
-| `layout: differs` | the entries differ in class, key or value |
+| `layout: same values, other keys` | the same values in the same classes, under other keys: the layout differs, which is expected |
+| `layout: differs` | a value differs, or its class does, which can be a bug |
 | `layout: not compared, a call failed` | one side's call failed, so there is nothing to compare |
 
 Numbers carry their type, such as `1u32` or `0i64`, so values of different types never look

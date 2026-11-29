@@ -62,8 +62,17 @@ pub fn collect(sdk: &Contract, solang: &Contract) -> Data {
             };
             let (s, l) = (side(sw), side(lw));
 
+            // The same values in the same classes under other keys is a layout that differs,
+            // as expected; a value that differs can be a bug.
+            let values = |es: &[Entry]| {
+                let mut v: Vec<(&str, String)> =
+                    es.iter().map(|e| (e.class, e.value.clone())).collect();
+                v.sort();
+                v
+            };
             let verdict = match (&s, &l) {
                 (Ok(a), Ok(b)) if a == b => "same",
+                (Ok(a), Ok(b)) if values(a) == values(b) => "same values, other keys",
                 (Ok(_), Ok(_)) => "differs",
                 _ => "not compared, a call failed",
             };
