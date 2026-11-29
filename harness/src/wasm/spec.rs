@@ -116,7 +116,8 @@ pub enum Inputs {
     Small,
     /// Too large for the payload, so they arrive as object handles.
     Large,
-    /// The largest value that still fits inline, and type extremes.
+    /// The largest value that still fits inline, and type extremes: the maximum of an
+    /// unsigned type wider than 64 bits, and the minimum of a signed one.
     Bound,
     /// Negatives, zeros and empties.
     Neg,
@@ -416,7 +417,9 @@ fn arg_val(
         (St::Bool, Large | Neg) => Val::from_bool(false).to_val(),
 
         (St::U32, Small) => Val::from_u32(1).to_val(),
-        (St::U32, Large | Bound) => Val::from_u32(u32::MAX).to_val(),
+        // One past `i32::MAX`, so a side that reads the word as signed sees a negative.
+        (St::U32, Large) => Val::from_u32(1 << 31).to_val(),
+        (St::U32, Bound) => Val::from_u32(u32::MAX).to_val(),
         (St::U32, Neg) => Val::from_u32(0).to_val(),
 
         (St::I32, Small) => Val::from_i32(1).to_val(),
@@ -432,16 +435,16 @@ fn arg_val(
         (St::I64, Small) => I64Val::from_i32(1).to_val(),
         (St::I64, Large) => host.obj_from_i64(BIG as i64)?.to_val(),
         (St::I64, Bound) => host.obj_from_i64(I_FITS)?.to_val(),
-        (St::I64, Neg) => host.obj_from_i64(-(BIG as i64))?.to_val(),
+        (St::I64, Neg) => host.obj_from_i64(i64::MIN)?.to_val(),
 
         (St::U128, Small) => host.obj_from_u128_pieces(0, 1)?.to_val(),
         (St::U128, Large) => host.obj_from_u128_pieces(7, 5)?.to_val(),
-        (St::U128, Bound) => host.obj_from_u128_pieces(0, u64::MAX)?.to_val(),
+        (St::U128, Bound) => host.obj_from_u128_pieces(u64::MAX, u64::MAX)?.to_val(),
         (St::U128, Neg) => host.obj_from_u128_pieces(0, 0)?.to_val(),
 
         (St::I128, Small) => host.obj_from_i128_pieces(0, 1)?.to_val(),
         (St::I128, Large) => host.obj_from_i128_pieces(7, 5)?.to_val(),
-        (St::I128, Bound) => host.obj_from_i128_pieces(0, u64::MAX)?.to_val(),
+        (St::I128, Bound) => host.obj_from_i128_pieces(i64::MIN, 0)?.to_val(),
         (St::I128, Neg) => host.obj_from_i128_pieces(-1, 5)?.to_val(),
 
         // 256 bit values in four 64 bit pieces, high first. `large` is 2^128, past

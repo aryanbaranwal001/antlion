@@ -364,8 +364,8 @@ with each of four value classes:
 |---|---|
 | `small` | small enough to fit inside the 56 bit `Val` payload |
 | `large` | too big for the payload, so the host passes them as object handles |
-| `bound` | the largest value that fits in the payload, and each type's limits |
-| `neg` | negatives, zeros and empty values |
+| `bound` | the largest value that fits in the payload, and each type's limits: `u32::MAX`, `i32::MIN`, `u128::MAX`, `i128::MIN` and the 256 bit limits |
+| `neg` | negatives, zeros and empty values; for `i64`, `i64::MIN` |
 
 A function that takes a struct is also called with four malformed versions of it, every
 other argument at `small`:
