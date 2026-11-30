@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 use serde_json::{Map, Value, json};
 
 mod access;
+mod auth;
 mod call;
 mod cost;
 mod events;
@@ -44,6 +45,7 @@ pub enum Report {
     Ttl,
     Sequence,
     Events,
+    Auth,
     Opcodes,
     Functions,
     Layout,
@@ -51,7 +53,7 @@ pub enum Report {
 
 impl Report {
     /// Every report, in the order `all` runs them.
-    pub const ALL: [Report; 17] = [
+    pub const ALL: [Report; 18] = [
         Report::Size,
         Report::Sections,
         Report::Imports,
@@ -66,6 +68,7 @@ impl Report {
         Report::Ttl,
         Report::Sequence,
         Report::Events,
+        Report::Auth,
         Report::Opcodes,
         Report::Functions,
         Report::Layout,
@@ -88,6 +91,7 @@ impl Report {
             Report::Ttl => "ttl",
             Report::Sequence => "sequence",
             Report::Events => "events",
+            Report::Auth => "auth",
             Report::Opcodes => "opcodes",
             Report::Functions => "functions",
             Report::Layout => "layout",
@@ -128,6 +132,9 @@ impl Report {
                 "every function called in order on one deploy, twice over, with every getter compared after each step"
             }
             Report::Events => "the events each function emits, and the diagnostics of a failure",
+            Report::Auth => {
+                "what each call asks each address to authorize: the invocation tree, the credential, the nonce and the hash a signer signs"
+            }
             Report::Opcodes => "opcode histogram, bucketed by kind",
             Report::Functions => {
                 "per-function size and complexity, the code each export reaches, and a warning where the optimiser may have removed its work"
@@ -154,7 +161,7 @@ impl Report {
 const WIDTH: usize = 90;
 
 /// Bumped when the shape of the `--json` document changes.
-const SCHEMA_VERSION: u32 = 10;
+const SCHEMA_VERSION: u32 = 11;
 
 /// Off with `--bare`: the text reports then print no notes and no lines that explain how
 /// they ran.
@@ -359,6 +366,13 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
                 events::collect(&sdk, &solang),
                 |d| events::text(name, d),
                 events::json,
+                out,
+            ),
+            Report::Auth => emit(
+                r.name(),
+                auth::collect(&sdk, &solang),
+                |d| auth::text(name, d),
+                auth::json,
                 out,
             ),
             Report::Opcodes => match out {

@@ -116,6 +116,9 @@ pub fn inputs(r: Report) -> &'static str {
         | Report::Ttl
         | Report::Sequence
         | Report::Events => "small",
+        Report::Auth => {
+            "small, with callee as a second deploy and every other address as one account"
+        }
         Report::Size
         | Report::Sections
         | Report::Imports

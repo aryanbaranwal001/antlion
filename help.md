@@ -68,6 +68,8 @@ REPORTS
     sequence    every function called in order on one deploy, twice over, with
                 every getter compared after each step
     events      the events each function emits, and the diagnostics of a failure
+    auth        what each call asks each address to authorize: the invocation
+                tree, the credential, the nonce and the hash a signer signs
     opcodes     opcode histogram, bucketed by kind
     functions   per-function size and complexity, the code each export reaches,
                 and a warning where the optimiser may have removed its work
@@ -104,6 +106,10 @@ INPUTS
 
     authed      `small`, with every authorization the call asks for granted
 
+    auth calls every function with `small`, in recording auth mode, once with
+    every address as an account and once with it as the source account. Each
+    side is deployed twice: an argument named `callee` gets the second deploy.
+
     Structs are built the way soroban-sdk encodes them; a vec holds 3, 20, 1 or 0
     elements for small, large, bound and neg.
 
@@ -114,7 +120,7 @@ BUNDLED CONTRACTS
     baseline   scalar_id   scalar_math   scalar_store   storage   flow
     struct_store   struct_mem   struct_id   struct_class   struct_vec
     vec_mem   vec_id   mapping   location   slots   auth   errors   events
-    numeric   bytes_id   ttl
+    numeric   bytes_id   ttl   auth_tree
 
 EXAMPLES
 

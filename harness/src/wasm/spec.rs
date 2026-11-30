@@ -10,6 +10,8 @@ use std::io::Cursor;
 pub struct FnSpec {
     pub name: String,
     pub inputs: Vec<ScSpecTypeDef>,
+    /// The name of each input, in the same order.
+    pub names: Vec<String>,
     /// At most one — the XDR bounds `outputs` to length 1.
     pub output: Option<ScSpecTypeDef>,
 }
@@ -40,6 +42,11 @@ pub fn parse(bytes: Option<&[u8]>) -> Result<Interface, String> {
             ScSpecEntry::FunctionV0(f) => funcs.push(FnSpec {
                 name: f.name.0.to_utf8_string_lossy(),
                 inputs: f.inputs.iter().map(|i| i.type_.clone()).collect(),
+                names: f
+                    .inputs
+                    .iter()
+                    .map(|i| i.name.to_utf8_string_lossy())
+                    .collect(),
                 output: f.outputs.first().cloned(),
             }),
             ScSpecEntry::UdtStructV0(u) => structs.push(StructSpec {
