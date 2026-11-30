@@ -23,6 +23,7 @@ members = [
     "contracts/numeric/sdk",
     "contracts/bytes_id/sdk",
     "contracts/ttl/sdk",
+    "contracts/auth_tree/sdk",
 ]
 default-members = ["harness"]
 resolver = "2"
