@@ -41,18 +41,18 @@ twice, once in each language with the same semantics, and the evaluation compare
 - **Cost:** how big each build is and what it costs to run.
 - **Cost breakdown:** where each cost difference comes from.
 
-Twenty two contract pairs were built, each with identical exported function names on both
-sides, and compared by `antlion` on seventeen reports: module size, section breakdown, host
+Twenty three contract pairs were built, each with identical exported function names on both
+sides, and compared by `antlion` on eighteen reports: module size, section breakdown, host
 function imports, declared interface, the metadata sections, return values, metered runtime
 cost split into instantiate and run, how cost grows with size, storage after a call, the
 ledger entries and storage calls of a call, its trace of host calls, rent and time to live,
-state across a sequence of calls, events, opcode histogram, per function complexity and
+state across a sequence of calls, events, authorization, opcode histogram, per function complexity and
 declared memory layout.
 
 ### Results
 
-Twenty four findings. F1 to F13 are numbered from most to least important. F14 to F24 come
-from the seven later reports and the five later pairs, and are numbered in the order they
+Twenty five findings. F1 to F13 are numbered from most to least important. F14 to F25 come
+from the eight later reports and the six later pairs, and are numbered in the order they
 were found.
 Each carries a confidence level: high where the harness measures the claim directly, medium
 where the harness supports the claim but does not settle it, and further measurement could
@@ -195,18 +195,23 @@ confirm or change it.
   1.01 to 3.16 times the Rust build's, and the Rust build pays more in 38 of 48 calls that pay
   rent ([Table 60](#table-60-ttl-the-ttl-pair)).
 
+- **F25: A call to another contract compiles only in its low level form.** A call through a
+  Solidity interface makes the compiler panic. Through `address.call`, both builds ask the
+  signer to authorize the same invocation trees, with the same credentials, nonces and payload
+  hashes ([Table 61](#table-61-auth-the-auth_tree-pair)).
+
 ### Across all pairs
 
-**No well formed value is computed incorrectly.** 496 calls ran on both builds, and every
+**No well formed value is computed incorrectly.** 497 calls ran on both builds, and every
 one returned the same value on both ([Table 34](#table-34-return-value-agreement-every-pair) for the first seventeen pairs). Arithmetic, control flow,
 storage round trips, 64, 128 and 256 bit values at the representation boundary, strings and
 bytes, negatives, zeros, empty sequences, structs passed in and returned, mappings and
 authorization all produce identical results. Calls where one side fails and the other
 answers are not counted as disagreeing; F20 lists the three where the answer is wrong. The
-same holds across a sequence of calls on one deploy: 266 steps, every value the same
+same holds across a sequence of calls on one deploy: 268 steps, every value the same
 ([State across a sequence of calls](#state-across-a-sequence-of-calls)).
 
-**On size**, the Rust build is smaller in all twenty two pairs. Across the first seventeen,
+**On size**, the Rust build is smaller in all twenty three pairs. Across the first seventeen,
 the gap is from 36 bytes on an empty contract to 5,029 on the largest, with the ratio
 reaching 3.3x; F7 and F10 are two of the causes ([Table 33](#table-33-module-size-every-pair)).
 
@@ -231,7 +236,7 @@ difference comes from the module rather than the code (F16). See
 | stellar-cli | 28.1.0 |
 | rustc | 1.92.0 |
 | Rust target | `wasm32v1-none` |
-| antlion | `v0.1.0-3-g6c03470` for F1 to F13 and Tables 1 to 37; `v0.1.1-66-g0ed5c67` for F14 to F24 and Tables 38 to 60 |
+| antlion | `v0.1.0-3-g6c03470` for F1 to F13 and Tables 1 to 37; `v0.1.1-66-g0ed5c67` for F14 to F24 and Tables 38 to 60; `v0.1.1-185-gc918e1f` for F25 and Table 61 |
 
 ### What is compared
 
@@ -272,7 +277,7 @@ Solidity file, `solang/<name>.sol`. Both export functions with the same names, s
 reports can match them.
 
 Both are compiled to WebAssembly, into `out/<name>/sdk.wasm` and `out/<name>/solang.wasm`,
-and seventeen reports compare them.
+and eighteen reports compare them.
 
 | Report | What it compares |
 |---|---|
@@ -290,12 +295,13 @@ and seventeen reports compare them.
 | `ttl` | how long each entry lives, the rent of the deploy and of each call, and what each side does once its entries expire |
 | `sequence` | every function called in order on one deploy, twice over |
 | `events` | the events each function emits, and the diagnostics of a failure |
+| `auth` | what each call asks each address to authorize: the invocation tree, the credential, the nonce and the payload hash |
 | `opcodes` | instruction histogram by kind, with optional disassembly that names the host function each call goes to |
 | `functions` | per function bytes, instructions, locals, block depth, call count |
 | `layout` | declared linear memory pages, tables and globals |
 
-`returns`, `cost`, `scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence` and `events`
-run the contracts. Each call deploys the module into a fresh `soroban-env-host`, so no call
+`returns`, `cost`, `scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence`, `events` and
+`auth` run the contracts. Each call deploys the module into a fresh `soroban-env-host`, so no call
 sees state left by another, except in `scaling` and `sequence`, which call one deploy in
 turn. The other reports read the module bytes.
 
@@ -306,7 +312,7 @@ not make.
 
 ### The reports that came later
 
-F14 to F24 come from seven reports added after F1 to F13, and from changes to two of the
+F14 to F25 come from eight reports added after F1 to F13, and from changes to two of the
 first ten.
 
 **The `errors differ` verdict.** `returns` and `sequence` compare the error code each side
@@ -482,7 +488,7 @@ loop functions; F17 shows how each grows up to `n = 64`.
 
 ## What was tested
 
-Twenty two contract pairs, 156 exported function pairs, and 496 calls compared on both
+Twenty three contract pairs, 161 exported function pairs, and 497 calls compared on both
 builds.
 
 **Scalar types at the contract boundary.** `bool`, `u32`, `i32`, `u64`, `i64`, `u128`,
@@ -582,7 +588,10 @@ to show which key each variable gets and where the keys stop working. Covered by
 
 **Authorization.** `require_auth` on an address argument, called without authorization and
 with every authorization granted, plus a guarded write keyed by the address. Covered by
-`auth`.
+`auth`. The same `require_auth` across a call to another contract: asked before the call,
+only in the callee, in two calls in a row, and for the calling contract itself. The `auth`
+report runs each with the address as an account and as the source account. Covered by
+`auth_tree`.
 
 **Fixed module overhead.** An empty contract with no functions, to separate the cost of
 being a contract from the cost of any feature. Covered by `baseline`.
@@ -605,15 +614,17 @@ These were not covered. They are gaps that need more work.
   compared, as are malformed structs and wrongly typed arguments.
 
 - **Authorization is tested in recording mode only.** The host grants whatever is asked
-  for. No signed authorization entries are built, nested and custom account authorization
-  are not exercised, and `cost` runs without authorization, so the cost of a guarded call
-  is not measured.
+  for. `auth` computes the hash a signer would sign, but no signed authorization entries
+  are built or checked, custom account authorization and `require_auth_for_args` are not
+  exercised, and `cost` runs without authorization, so the cost of a guarded call is not
+  measured.
 
 - **Time to live is tested for `u64` values only.** `ttl` measures the rent that follows a
   storage class and the lifetime of every entry (F24), but Solang has `extendTtl` only for
   a `uint64` variable, so only the `ttl` pair extends an entry.
 
-- **Only the features in the pairs are tested.** Cross contract calls, modifiers,
+- **Only the features in the pairs are tested.** Cross contract calls beyond the
+  authorization of `auth_tree` (F25), modifiers,
   inheritance and every other Solidity feature not used by a pair are untested, and which
   features the Soroban target supports at all is not measured. `Symbol` and `Map`
   arguments are not tested, because Solidity on Soroban has neither type for a parameter.
@@ -675,6 +686,7 @@ one.
 | F22 | The two builds use the host in different ways for the same work | behaviour, cost | high |
 | F23 | The Solidity build costs more to fail | cost, errors | high |
 | F24 | The Solidity build pays more rent at deploy and less per call | cost, storage | high |
+| F25 | A call to another contract compiles only in its low level form | interop, authorization | high |
 
 ### F1: Any value is accepted for a `u32`, `i32`, `bool` or `address` argument
 
@@ -1873,9 +1885,50 @@ module also lowers the rent of the code entry (F10, F16).
 
 ---
 
+### F25: A call to another contract compiles only in its low level form
+
+**Area:** interop, authorization. **Confidence:** high. **Contracts:** `contracts/auth_tree`.
+
+**What happens.** A call through a Solidity interface, `Callee(callee).need_auth(user)`,
+makes the Soroban target of Solang panic in its code generator:
+
+```
+thread 'main' panicked at inkwell-0.5.0/src/values/enums.rs:325:13:
+Found IntValue(...) but expected PointerValue variant
+```
+
+No module is written, so the Solidity side of `auth_tree` makes each call through
+`callee.call(abi.encode("need_auth", user))` and decodes the answer with `abi.decode`.
+
+Through that form, authorization is the same on both sides. In every case of `auth_tree` and
+`auth`, the two builds ask the same address to authorize the same invocation tree, with the
+same credential and nonce, so a signer signs the same bytes
+([Table 61](#table-61-auth-the-auth_tree-pair)):
+
+- **Asked before the call.** `call_auth` asks for `user`, then calls `need_auth` on the
+  callee, which asks again. Both builds record one payload, with the callee's call under the
+  caller's, so one signature covers both.
+- **Asked only in the callee.** `call_only` and `call_twice` record a payload for each call
+  to `need_auth`, two for `call_twice`, each with its own nonce.
+- **Asked for the calling contract.** `call_self` makes the callee ask for its caller. Neither
+  build records a payload, because the host grants it to the contract that made the call.
+- **The source account.** When `user` is the source account of the transaction, every
+  payload has the source account as its credential, with no nonce and nothing to sign, on
+  both sides.
+
+**Why it matters.** A Solidity contract that calls another contract must use the low level
+form, which the compiler does not check against the callee's signature: a wrong function
+name or argument type fails only at runtime. Once the call compiles, a wallet sees the same
+request from either build.
+
+**Recommendation.** Fix the code generation of a call through an interface on the Soroban
+target, or reject it with an error message.
+
+---
+
 ## State across a sequence of calls
 
-Over all twenty two pairs, 266 steps ran on both sides, and every value returned agreed
+Over all twenty three pairs, 268 steps ran on both sides, and every value returned agreed
 ([Table 40](#table-40-sequence-every-pair)). So the result in the summary, that no well formed
 value is computed incorrectly, still holds when calls build on earlier calls: values
 written by one call are read back correctly by the next on both sides.
@@ -1973,6 +2026,9 @@ gives the command that reproduces it.
 15. **Support `extendTtl` for every storage type.** Only a `uint64` variable can be
     extended now (F24). A smaller module also lowers the rent of the code entry (F10, F16).
 
+16. **Compile a call through an interface.** On the Soroban target it panics the compiler,
+    so a call to another contract must use the unchecked low level form (F25).
+
 ### For the Rust SDK
 
 No finding calls for a change to the Rust SDK itself. F17 has one for Rust contracts: a
@@ -2008,6 +2064,7 @@ ledger entry, and each write costs more as it grows.
 | `numeric` | 14 | one numeric edge case per function |
 | `bytes_id` | 7 | `string`, `bytes` and `bytes32` at the boundary |
 | `ttl` | 9 | a `put`, a `get` and a `bump` for each storage class |
+| `auth_tree` | 5 | `require_auth` across a call to another contract |
 
 ---
 
@@ -2018,8 +2075,8 @@ out. Above each is the command that produces it. Where the command has
 `<pair>`, it is run once per pair and the table gathers one row from each. Run
 `antlion --build contracts/<name>` for each pair first.
 
-Tables 1 to 37 come from antlion `v0.1.0-3-g6c03470`, and Tables 38 to 60 from
-`v0.1.1-66-g0ed5c67`. The values and errors in Tables 1 to 37 are the same in the newer
+Tables 1 to 37 come from antlion `v0.1.0-3-g6c03470`, Tables 38 to 60 from
+`v0.1.1-66-g0ed5c67`, and Table 61 from `v0.1.1-185-gc918e1f`. The values and errors in Tables 1 to 37 are the same in the newer
 version, with three differences:
 
 - **Verdicts.** A call that fails on both sides with different errors is now marked
@@ -4101,3 +4158,51 @@ ledger 18003
 ```
 
 The deploy, `bump_i`, and the lifetime run.
+
+### Table 61: `auth`, the `auth_tree` pair
+
+```sh
+antlion --compare auth_tree --report auth
+```
+
+```
+call_auth(address, address) -> u32
+
+user: account
+  sdk     answer 1u32
+          payload 1: address user, nonce 91954840373807808, hash 2466441207e9
+            caller.call_auth(callee, user) { callee.need_auth(user) }
+  solang  answer 1u32
+          payload 1: address user, nonce 91954840373807808, hash 2466441207e9
+            caller.call_auth(callee, user) { callee.need_auth(user) }
+→ auth: same
+
+user: source account
+  sdk     answer 1u32
+          payload 1: source account, nonce none, hash none
+            caller.call_auth(callee, user) { callee.need_auth(user) }
+  solang  answer 1u32
+          payload 1: source account, nonce none, hash none
+            caller.call_auth(callee, user) { callee.need_auth(user) }
+→ auth: same
+...
+call_self(address) -> u32 → auth: none asked
+...
+call_twice(address, address) -> u32
+
+user: account
+  sdk     answer 2u32
+          payload 1: address user, nonce 91954840373807808, hash cd97058ed749
+            callee.need_auth(user)
+          payload 2: address user, nonce 8266191751887110749, hash 6e9164ebee44
+            callee.need_auth(user)
+  solang  answer 2u32
+          payload 1: address user, nonce 91954840373807808, hash cd97058ed749
+            callee.need_auth(user)
+          payload 2: address user, nonce 8266191751887110749, hash 6e9164ebee44
+            callee.need_auth(user)
+→ auth: same
+...
+```
+
+`call_auth`, `call_self` and the account case of `call_twice`. Every other case is `same`.
