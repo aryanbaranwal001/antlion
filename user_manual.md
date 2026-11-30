@@ -236,7 +236,7 @@ CI. The numbers are the same as in the text reports.
 
 ```json
 {
-  "schema_version": 10,
+  "schema_version": 12,
   "antlion": "v0.1.1",
   "pairs": [
     {
@@ -270,11 +270,26 @@ CI. The numbers are the same as in the text reports.
   has none; it is left out of every pair.
 - `failed` lists each pair that could not be compared, with its `name` and the `error`.
   Such a pair is not in `pairs`, and the exit status is 1.
+- `spec_check` is in each pair when a report that calls the contracts runs. It lists each
+  function the two specs disagree on, with its `function` and the signature on each side,
+  `null` where that side does not declare it. It is empty when the specs agree.
 
 With `--json`, `--detail` changes nothing: the `opcodes` JSON always lists every opcode,
 and the `cost` JSON always has every cost type.
 
 ## Reports
+
+The reports that call the contracts build every argument from the sdk spec. So before them,
+antlion compares the two specs function by function, and prints one `[warn]` line for each
+function where they disagree:
+
+```
+[warn] bytes32_id: the specs differ, bytes32_id(bytes32) -> bytes32 against bytes32_id(bytes) -> bytes; both sides are called with the sdk types
+```
+
+A function that only the sdk spec declares is still called on both sides. A function that
+only the solang spec declares is never called, and its line says so. `__constructor` is left
+out, because the host lets no caller invoke it.
 
 | Report | Answers |
 |---|---|
