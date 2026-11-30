@@ -44,12 +44,38 @@ wasm)
     (cd out && sha256sum --quiet -c "../$GOLD/wasm.sha256")
     echo "OK: wasm identical"
     ;;
+null)
+    cargo build --release
+    dir=$(mktemp -d)
+    for p in $(pairs); do
+        for side in sdk solang; do
+            mkdir -p "$dir/out/$p.$side"
+            cp "out/$p/$side.wasm" "$dir/out/$p.$side/sdk.wasm"
+            cp "out/$p/$side.wasm" "$dir/out/$p.$side/solang.wasm"
+        done
+    done
+    bin=$(realpath "$BIN")
+    (cd "$dir" && "$bin" --compare $(ls out) --report all --json) > "$dir/null.json"
+    # A build compared with itself: every sdk value equals its solang value, and every diff is 0.
+    jq -r '
+        (paths(objects and has("sdk") and has("solang") and .sdk != .solang) | "sides differ: \(map(tostring) | join("/"))"),
+        (paths(numbers) as $p | select(($p[-1] | tostring | test("diff")) and getpath($p) != 0) | "diff not 0: \($p | map(tostring) | join("/"))"),
+        (.failed[] | "failed: \(.name): \(.error)")
+    ' "$dir/null.json" > "$dir/problems.txt"
+    if [ -s "$dir/problems.txt" ]; then
+        head -50 "$dir/problems.txt"
+        echo "FAIL: $(wc -l < "$dir/problems.txt") problems, output in $dir"
+        exit 1
+    fi
+    rm -rf "$dir"
+    echo "OK: every build matches itself"
+    ;;
 time)
     cargo build --release
     /usr/bin/time -f "%e s, %M KB" $BIN --compare $(pairs) --report all > /dev/null
     ;;
 *)
-    echo "usage: scripts/check.sh build|save|diff|wasm|time"
+    echo "usage: scripts/check.sh build|save|diff|wasm|null|time"
     exit 2
     ;;
 esac
