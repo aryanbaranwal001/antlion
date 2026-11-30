@@ -6,12 +6,15 @@ use std::{
 use crate::error::{Error, Result};
 
 /// Compile `<dir>/solang/<name>.sol` into `out_dir`, and return the wasm it made. The abi
-/// solang writes beside it stays in `out_dir`.
-pub fn build(dir: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
+/// solang writes beside it stays in `out_dir`. With `release`, solang's `--release` leaves
+/// out the prints and the runtime error logs.
+pub fn build(dir: &Path, name: &str, out_dir: &Path, release: bool) -> Result<PathBuf> {
     let src = super::sol_of(dir, name)?;
 
     let status = Command::new("solang")
-        .args(["compile", "--target", "soroban", "--output"])
+        .args(["compile", "--target", "soroban"])
+        .args(release.then_some("--release"))
+        .arg("--output")
         .arg(out_dir)
         .arg(&src)
         .status()

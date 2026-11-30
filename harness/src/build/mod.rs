@@ -44,11 +44,12 @@ pub fn all(paths: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Build both sides of the pair at `path` into `out/<name>/`.
+/// Build both sides of the pair at `path` into `out/<name>/`, and the Solidity side a second
+/// time with `--release`.
 ///
-/// Both compilers write into a temporary directory first. The two files move into place
-/// only when both builds succeed, so `out/<name>/` never holds one new file next to one old
-/// file, and a failed build of a new pair leaves no directory behind.
+/// The compilers write into a temporary directory first. The files move into place only
+/// when every build succeeds, so `out/<name>/` never holds a new file next to an old one,
+/// and a failed build of a new pair leaves no directory behind.
 fn pair(path: &str) -> Result<()> {
     let name = name_of(path);
     let tmp = PathBuf::from(format!("out/.{name}.build"));
@@ -59,17 +60,20 @@ fn pair(path: &str) -> Result<()> {
     built
 }
 
-/// Both builds into `tmp`, then both files into `out/<name>/`.
+/// The three builds into `tmp`, then the three files into `out/<name>/`.
 fn build_into(dir: &Path, name: &str, tmp: &Path) -> Result<()> {
     let mkdir = |d: &Path| {
         fs::create_dir_all(d).map_err(|_| Error::failed("failed to create the output directory"))
     };
     let (sdk_dir, solang_dir) = (tmp.join("sdk"), tmp.join("solang"));
+    let release_dir = tmp.join("solang_release");
     mkdir(&sdk_dir)?;
     mkdir(&solang_dir)?;
+    mkdir(&release_dir)?;
 
     let sdk = sdk::build(dir, &sdk_dir)?;
-    let solang = solang::build(dir, name, &solang_dir)?;
+    let solang = solang::build(dir, name, &solang_dir, false)?;
+    let release = solang::build(dir, name, &release_dir, true)?;
 
     let out = PathBuf::from(format!("out/{name}"));
     mkdir(&out)?;
@@ -77,7 +81,8 @@ fn build_into(dir: &Path, name: &str, tmp: &Path) -> Result<()> {
         fs::rename(from, out.join(to)).map_err(|_| Error::failed("failed to rename wasm"))
     };
     rename(&sdk, "sdk.wasm")?;
-    rename(&solang, "solang.wasm")
+    rename(&solang, "solang.wasm")?;
+    rename(&release, "solang_release.wasm")
 }
 
 /// The one wasm file a compiler wrote into `dir`. Both compilers name their output after
