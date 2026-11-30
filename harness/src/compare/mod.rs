@@ -143,6 +143,23 @@ impl Report {
         }
     }
 
+    /// Whether the report calls the contracts, building its arguments from the sdk spec.
+    fn calls(self) -> bool {
+        matches!(
+            self,
+            Report::Returns
+                | Report::Cost
+                | Report::Scaling
+                | Report::Ledger
+                | Report::Access
+                | Report::Trace
+                | Report::Ttl
+                | Report::Sequence
+                | Report::Events
+                | Report::Auth
+        )
+    }
+
     /// The report with this name.
     pub fn parse(s: &str) -> Result<Report> {
         Report::ALL
@@ -161,7 +178,7 @@ impl Report {
 const WIDTH: usize = 90;
 
 /// Bumped when the shape of the `--json` document changes.
-const SCHEMA_VERSION: u32 = 11;
+const SCHEMA_VERSION: u32 = 12;
 
 /// Off with `--bare`: the text reports then print no notes and no lines that explain how
 /// they ran.
@@ -265,6 +282,15 @@ fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Op
         .then(|| Map::from_iter([("name".to_string(), json!(name))]));
     if !args.json {
         title(name);
+    }
+    if args.reports.iter().any(|r| r.calls()) {
+        let gaps = interface::gaps(&sdk, &solang);
+        match &mut pair {
+            Some(m) => {
+                m.insert("spec_check".to_string(), interface::gaps_json(&gaps));
+            }
+            None => interface::gaps_text(&gaps),
+        }
     }
 
     for &r in &args.reports {

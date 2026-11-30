@@ -133,9 +133,71 @@ fn fn_names(sdk: &Contract, solang: &Contract) -> Vec<String> {
 
 /// This contract's signature for `name`, or `None` if it has none.
 fn sig_for(c: &Contract, name: &str) -> Option<String> {
-    c.interface
-        .funcs
-        .iter()
-        .find(|f| f.name == name)
-        .map(spec::sig)
+    spec_of(c, name).map(spec::sig)
+}
+
+/// This contract's spec for `name`, or `None` if it has none.
+fn spec_of<'a>(c: &'a Contract, name: &str) -> Option<&'a spec::FnSpec> {
+    c.interface.funcs.iter().find(|f| f.name == name)
+}
+
+/// A function the two specs disagree on: its types differ, or only one spec declares it.
+pub struct Gap {
+    name: String,
+    sdk: Option<String>,
+    solang: Option<String>,
+}
+
+/// The functions whose calls the specs do not back. The reports that call contracts build
+/// every argument from the sdk spec, so where the types differ the solang side gets the sdk
+/// types, and a function only the solang spec declares is never called. `__constructor` is
+/// left out: the host lets no caller invoke it.
+pub fn gaps(sdk: &Contract, solang: &Contract) -> Vec<Gap> {
+    fn_names(sdk, solang)
+        .into_iter()
+        .filter(|n| n != "__constructor")
+        .filter_map(|n| {
+            let (a, b) = (spec_of(sdk, &n), spec_of(solang, &n));
+            if let (Some(a), Some(b)) = (a, b)
+                && a.inputs == b.inputs
+                && a.output == b.output
+            {
+                return None;
+            }
+            Some(Gap {
+                sdk: a.map(spec::sig),
+                solang: b.map(spec::sig),
+                name: n,
+            })
+        })
+        .collect()
+}
+
+/// One `[warn]` line for each gap, then a blank line; nothing when there is none.
+pub fn gaps_text(gaps: &[Gap]) {
+    for g in gaps {
+        match (&g.sdk, &g.solang) {
+            (Some(a), Some(b)) => println!(
+                "[warn] {}: the specs differ, {a} against {b}; both sides are called with the sdk types",
+                g.name
+            ),
+            (Some(_), None) => println!(
+                "[warn] {}: only the sdk spec declares it; the solang side is called anyway",
+                g.name
+            ),
+            _ => println!(
+                "[warn] {}: only the solang spec declares it, so no report calls it",
+                g.name
+            ),
+        }
+    }
+    if !gaps.is_empty() {
+        println!();
+    }
+}
+
+pub fn gaps_json(gaps: &[Gap]) -> Value {
+    gaps.iter()
+        .map(|g| json!({ "function": g.name, "sdk": g.sdk, "solang": g.solang }))
+        .collect()
 }
