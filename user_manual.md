@@ -39,17 +39,18 @@ antlion --build <path to pair>...
 ```
 
 Builds both sides of a pair: the Rust side with `stellar contract build` and the Solidity
-side with `solang compile --target soroban`.
+side with `solang compile --target soroban`. It builds the Solidity side a second time with
+`--release`, which leaves out the prints and the runtime error logs.
 
 Give one or more pairs. Each pair is built on its own, and a pair is written to `out/`
-only when both of its builds succeed. If one pair fails, the others still build, and
+only when all three of its builds succeed. If one pair fails, the others still build, and
 antlion exits with 1 at the end.
 
 The path is relative to the directory you run the command from, unless it is absolute. A
 bare `flow` means `./flow`; antlion does not look anywhere else for it.
 
-The output goes to `out/<name>/sdk.wasm` and `out/<name>/solang.wasm`, where `<name>` is
-the last part of the path. `out/` is created in the directory you run the command from.
+The output goes to `out/<name>/sdk.wasm`, `out/<name>/solang.wasm` and
+`out/<name>/solang_release.wasm`, where `<name>` is the last part of the path. `out/` is created in the directory you run the command from.
 
 ```
 antlion --build contracts/scalar_id      ->  out/scalar_id/
@@ -60,7 +61,7 @@ antlion --build /abs/path/to/mypair      ->  out/mypair/
 ### Compare
 
 ```
-antlion --compare <name>... --report <report>... [--json] [--bare] [--jobs <n>]
+antlion --compare <name>... --report <report>... [--json] [--bare] [--release] [--jobs <n>]
 ```
 
 Compares the two builds of a pair. It takes the pair's **name**, not its path, and reads
@@ -78,6 +79,7 @@ antlion --compare flow --report opcodes --dump
 antlion --compare flow --report cost --detail scaling opcodes --detail
 antlion --compare scalar_id --report all --json
 antlion --compare scalar_id --report all --bare
+antlion --compare flow --report size cost --release
 ```
 
 `--detail`, `--dump` and `--combine` change only the report right before them:
@@ -87,7 +89,7 @@ are an error. To run every report with the details of one, name it after `all`:
 `--report all cost --detail`. See [opcodes](#opcodes), [cost](#cost) and
 [returns](#returns).
 
-`--json`, `--bare` and `--jobs <n>` come after the report names, in any order.
+`--json`, `--bare`, `--release` and `--jobs <n>` come after the report names, in any order.
 `--json` prints the same results as JSON; see [JSON output](#json-output). `--bare` leaves
 out the fixed notes, which are the same in every run: the units, and what a mark means.
 It also leaves out the lines that explain how a report ran, such as the first line of
@@ -96,6 +98,13 @@ counts of `returns` and `sequence`, the warning of `sequence` after a step that 
 one side, the verdict of `meta`, and the notes of `layout`. The headings, the tables, the
 verdicts and the `[warn]`, `[err]` and `[skip]` lines also stay. The JSON is the same with
 or without it.
+
+`--release` compares the Rust build with `out/<name>/solang_release.wasm`, the Solidity
+build made with `solang --release`, in place of `solang.wasm`. Each pair title then ends
+with `(solang --release)`, and the JSON has `"solang_build": "release"` in place of
+`"default"`. The release build has no runtime error logs, so `events` shows fewer `log`
+diagnostics for a failure on the Solidity side. A pair built before this option has no
+release build: build it again.
 
 `--jobs <n>` sets how many threads the reports that call contracts use: `returns`, `cost`,
 `scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence`, `events` and `auth`. The default is 4, or fewer on a machine with fewer
@@ -236,8 +245,9 @@ CI. The numbers are the same as in the text reports.
 
 ```json
 {
-  "schema_version": 12,
+  "schema_version": 13,
   "antlion": "v0.1.1",
+  "solang_build": "default",
   "pairs": [
     {
       "name": "scalar_id",
@@ -250,6 +260,7 @@ CI. The numbers are the same as in the text reports.
 ```
 
 - `schema_version` goes up when the shape of the document changes.
+- `solang_build` is `release` with `--release`, else `default`.
 - `pairs` has one object per pair, in the order given. Each object has the pair's `name`
   and one key per report requested, in the order requested.
 - Each value has an `sdk` and a `solang` side. A `diff` is given only where the text report
