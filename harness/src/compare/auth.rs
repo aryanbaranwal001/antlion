@@ -184,6 +184,16 @@ fn run(
             })
             .collect::<Result<Vec<Val>, HostError>>()
     };
+    // The host keeps the payloads of the last invocation that ran. A call that the host stops
+    // before it starts, such as one to `__constructor`, leaves those of the second deploy.
+    let recorded = || {
+        host.get_recorded_auth_payloads().map(|v| {
+            v.into_iter()
+                .map(|p| (p.address, p.nonce, p.invocation))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = recorded().unwrap_or_default();
     let answer = match call(&host, caller, &f.name, args) {
         Ok((v, _)) => show(&ScVal::try_from_val(&host, &v)?),
         Err(e) => format!("[err] {:?}", e.error),
@@ -191,15 +201,17 @@ fn run(
 
     let network_id = host.with_ledger_info(|li| Ok(li.network_id))?;
     let mut payloads = Vec::new();
-    for p in host.get_recorded_auth_payloads()? {
-        let hash = match (&p.address, p.nonce) {
+    let after = recorded()?;
+    let ours = if after == before { Vec::new() } else { after };
+    for (address, nonce, invocation) in ours {
+        let hash = match (&address, nonce) {
             (Some(_), Some(nonce)) => {
                 let preimage =
                     HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
                         network_id: Hash(network_id),
                         nonce,
                         signature_expiration_ledger: EXPIRATION,
-                        invocation: p.invocation.clone(),
+                        invocation: invocation.clone(),
                     });
                 host.metered_hash_xdr(&preimage)?[..6]
                     .iter()
@@ -209,12 +221,12 @@ fn run(
             _ => "none".to_string(),
         };
         payloads.push(Payload {
-            credential: match &p.address {
+            credential: match &address {
                 Some(a) => format!("address {}", name(a)),
                 None => "source account".to_string(),
             },
-            nonce: p.nonce,
-            tree: tree(&p.invocation, &name),
+            nonce,
+            tree: tree(&invocation, &name),
             hash,
         });
     }
