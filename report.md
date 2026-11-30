@@ -51,7 +51,7 @@ declared memory layout.
 
 ### Results
 
-Twenty five findings. F1 to F13 are numbered from most to least important. F14 to F25 come
+Twenty six findings. F1 to F13 are numbered from most to least important. F14 to F26 come
 from the eight later reports and the six later pairs, and are numbered in the order they
 were found.
 Each carries a confidence level: high where the harness measures the claim directly, medium
@@ -200,6 +200,11 @@ confirm or change it.
   signer to authorize the same invocation trees, with the same credentials, nonces and payload
   hashes ([Table 61](#table-61-auth-the-auth_tree-pair)).
 
+- **F26: With `solang --release`, the Solidity build is smaller and cheaper.** It is smaller
+  than the Rust build in five pairs, and its call is cheaper in 62 of 131 functions, against
+  none and 27 with the default build. Every answer and error stays the same
+  ([Table 62](#table-62-the-default-and-the-release-solidity-build-every-pair)).
+
 ### Across all pairs
 
 **No well formed value is computed incorrectly.** 497 calls ran on both builds, and every
@@ -211,7 +216,8 @@ answers are not counted as disagreeing; F20 lists the three where the answer is 
 same holds across a sequence of calls on one deploy: 268 steps, every value the same
 ([State across a sequence of calls](#state-across-a-sequence-of-calls)).
 
-**On size**, the Rust build is smaller in all twenty three pairs. Across the first seventeen,
+**On size**, the Rust build is smaller in all twenty three pairs, against the default Solidity
+build. Against the build made with `solang --release`, it is smaller in eighteen (F26). Across the first seventeen,
 the gap is from 36 bytes on an empty contract to 5,029 on the largest, with the ratio
 reaching 3.3x; F7 and F10 are two of the causes ([Table 33](#table-33-module-size-every-pair)).
 
@@ -221,7 +227,8 @@ instructions a call. The Solidity build is cheaper in three, and two are mixed. 
 pairs, the Solidity build is also cheaper on `errors`, by about 11,000 to 13,000 CPU
 instructions a call with about 65,000 more memory bytes on the Rust side
 ([Table 42](#table-42-errors-size-and-cost)), and on `events` (F15). In most of these the
-difference comes from the module rather than the code (F16). See
+difference comes from the module rather than the code (F16). With `solang --release`, the
+Solidity call is cheaper in 62 of 131 functions (F26). See
 [How the runtime cost breaks down](#how-the-runtime-cost-breaks-down) for why.
 
 ---
@@ -236,7 +243,7 @@ difference comes from the module rather than the code (F16). See
 | stellar-cli | 28.1.0 |
 | rustc | 1.92.0 |
 | Rust target | `wasm32v1-none` |
-| antlion | `v0.1.0-3-g6c03470` for F1 to F13 and Tables 1 to 37; `v0.1.1-66-g0ed5c67` for F14 to F24 and Tables 38 to 60; `v0.1.1-185-gc918e1f` for F25 and Table 61 |
+| antlion | `v0.1.0-3-g6c03470` for F1 to F13 and Tables 1 to 37; `v0.1.1-66-g0ed5c67` for F14 to F24 and Tables 38 to 60; `v0.1.1-185-gc918e1f` for F25 and Table 61; `v0.1.1-193-g7978f4d` for F26 and Table 62 |
 
 ### What is compared
 
@@ -245,7 +252,11 @@ the way they would be deployed, so everything each toolchain does counts.
 
 For the Rust side that means `stellar contract build`, which runs wasm-opt and trims
 `contractspecv0` to the entries the contract references. For the Solidity side it means
-`solang compile --target soroban`, with no further flags.
+`solang compile --target soroban`, with no further flags. Each pair is also built with
+`solang compile --target soroban --release`, which leaves out the prints and the runtime
+error logs, and `--compare ... --release` compares with that build (F26). Every table except
+Table 62 uses the default build, because F14 and the diagnostics of a failure read the logs
+that `--release` leaves out.
 
 The Rust side is built with the release profile a deployed Soroban contract uses:
 
@@ -687,6 +698,7 @@ one.
 | F23 | The Solidity build costs more to fail | cost, errors | high |
 | F24 | The Solidity build pays more rent at deploy and less per call | cost, storage | high |
 | F25 | A call to another contract compiles only in its low level form | interop, authorization | high |
+| F26 | With `solang --release`, the Solidity build is smaller and cheaper | size, cost | high |
 
 ### F1: Any value is accepted for a `u32`, `i32`, `bool` or `address` argument
 
@@ -1926,6 +1938,40 @@ target, or reject it with an error message.
 
 ---
 
+### F26: With `solang --release`, the Solidity build is smaller and cheaper
+
+**Area:** size, cost. **Confidence:** high. **Contracts:** every pair.
+
+**What happens.** Solang has a `--release` flag that leaves out the prints and the runtime
+error logs. Every other finding uses the default build, with no flag. Built with
+`--release` ([Table 62](#table-62-the-default-and-the-release-solidity-build-every-pair)):
+
+- **Size.** The module is smaller in 22 of 23 pairs; `baseline`, with no functions, stays at
+  403 bytes. It is smaller than the Rust build in five pairs: `auth`, `errors`, `events`,
+  `mapping` and `numeric`. With the default build, the Rust build is smaller in all of them.
+- **Instantiate.** Every call pays 6,515 to 6,980 fewer CPU instructions to make the module
+  ready, in every pair with functions (F16).
+- **Call cost.** Of the 131 functions that answer on both sides with `small` inputs, the
+  Solidity call is cheaper in 62, against 27 with the default build. In `flow`, `numeric`,
+  `storage` and `ttl`, every call changes from dearer to cheaper.
+- **Behaviour.** All 1,140 rows of `returns` and `sequence` give the same answer and the
+  same error as the default build.
+
+What is lost is the reason of a failure. The default build writes a `log` diagnostic such
+as `runtime_error: require condition failed in errors.sol:20:26-37` before it traps
+(F14). The release build traps with no log.
+
+**Why it matters.** The size and cost results of F7, F10, F16 and the summary hold for the
+default build. A developer who deploys with `--release` sees a smaller gap, and in five
+pairs a Solidity build smaller than the Rust build. The difference also shows what the
+default build pays for its error logs.
+
+**Recommendation.** Say in the Solang documentation for Soroban that a deployed contract
+should be built with `--release`, and keep the reason of a failure in the release build in
+a form that costs less, such as the contract error code of F14.
+
+---
+
 ## State across a sequence of calls
 
 Over all twenty three pairs, 268 steps ran on both sides, and every value returned agreed
@@ -2029,6 +2075,9 @@ gives the command that reproduces it.
 16. **Compile a call through an interface.** On the Soroban target it panics the compiler,
     so a call to another contract must use the unchecked low level form (F25).
 
+17. **Tell developers to deploy with `--release`.** It makes the module smaller and every
+    call cheaper, with the same answers, at the cost of the failure logs (F26).
+
 ### For the Rust SDK
 
 No finding calls for a change to the Rust SDK itself. F17 has one for Rust contracts: a
@@ -2076,7 +2125,8 @@ out. Above each is the command that produces it. Where the command has
 `antlion --build contracts/<name>` for each pair first.
 
 Tables 1 to 37 come from antlion `v0.1.0-3-g6c03470`, Tables 38 to 60 from
-`v0.1.1-66-g0ed5c67`, and Table 61 from `v0.1.1-185-gc918e1f`. The values and errors in Tables 1 to 37 are the same in the newer
+`v0.1.1-66-g0ed5c67`, Table 61 from `v0.1.1-185-gc918e1f`, and Table 62 from
+`v0.1.1-193-g7978f4d`. The values and errors in Tables 1 to 37 are the same in the newer
 version, with three differences:
 
 - **Verdicts.** A call that fails on both sides with different errors is now marked
@@ -4206,3 +4256,41 @@ user: account
 ```
 
 `call_auth`, `call_self` and the account case of `call_twice`. Every other case is `same`.
+
+### Table 62: the default and the release Solidity build, every pair
+
+```sh
+antlion --compare <pair> --report size cost --json
+antlion --compare <pair> --report size cost --json --release
+```
+
+| Pair | Rust bytes | Solidity bytes | `--release` bytes | Rust instantiate | Solidity instantiate | `--release` instantiate | Solidity cheaper, default / `--release` |
+|---|---|---|---|---|---|---|---|
+| `auth` | 1054 | 1423 | 1002 | 249530 | 256955 | 250263 | 0 / 0 of 1 |
+| `auth_tree` | 1167 | 2536 | 1933 | 232946 | 241390 | 234861 | 0 / 0 of 0 |
+| `baseline` | 367 | 403 | 403 | 194959 | 190233 | 190233 | 0 / 0 of 0 |
+| `bytes_id` | 1168 | 5180 | 2959 | 237648 | 252800 | 245988 | 0 / 0 of 7 |
+| `errors` | 1453 | 3876 | 1386 | 248518 | 235631 | 228732 | 3 / 3 of 3 |
+| `events` | 2638 | 3646 | 1471 | 246271 | 233157 | 226352 | 6 / 6 of 6 |
+| `flow` | 1036 | 2723 | 1206 | 206800 | 208901 | 202133 | 0 / 5 of 5 |
+| `location` | 2710 | 6794 | 4451 | 292668 | 281185 | 274319 | 3 / 6 of 6 |
+| `mapping` | 1837 | 3026 | 1809 | 258752 | 272934 | 266199 | 0 / 0 of 4 |
+| `numeric` | 2336 | 3755 | 1917 | 234707 | 236829 | 230040 | 0 / 14 of 14 |
+| `scalar_id` | 3266 | 4994 | 3950 | 308038 | 374255 | 367562 | 0 / 0 of 20 |
+| `scalar_math` | 2431 | 4257 | 2879 | 294535 | 348116 | 341381 | 0 / 0 of 9 |
+| `scalar_store` | 2555 | 4494 | 3489 | 303932 | 369914 | 363220 | 0 / 0 of 10 |
+| `slots` | 4207 | 9236 | 4744 | 341165 | 331223 | 324243 | 9 / 9 of 9 |
+| `storage` | 1032 | 2000 | 1183 | 224257 | 225931 | 219212 | 0 / 4 of 4 |
+| `struct_class` | 1062 | 2158 | 1601 | 243044 | 244185 | 237498 | 0 / 0 of 3 |
+| `struct_id` | 1784 | 3347 | 2196 | 226266 | 232452 | 225937 | 0 / 0 of 4 |
+| `struct_mem` | 599 | 1473 | 942 | 199719 | 201751 | 195052 | 0 / 0 of 2 |
+| `struct_store` | 1370 | 2287 | 1561 | 245485 | 252966 | 246253 | 0 / 0 of 4 |
+| `struct_vec` | 1346 | 2479 | 1786 | 275712 | 257016 | 250322 | 3 / 3 of 3 |
+| `ttl` | 1529 | 2860 | 2329 | 262280 | 263724 | 257058 | 0 / 9 of 9 |
+| `vec_id` | 1252 | 3892 | 2262 | 226401 | 234928 | 228137 | 0 / 0 of 5 |
+| `vec_mem` | 869 | 2842 | 1594 | 228103 | 204282 | 197432 | 3 / 3 of 3 |
+
+Bytes from `size`. Instantiate is the CPU instructions of the `instantiate` row of `cost`.
+The last column counts the functions where the Solidity call costs fewer CPU instructions
+than the Rust call, of those that answer on both sides and in both Solidity builds with
+`small` inputs.
