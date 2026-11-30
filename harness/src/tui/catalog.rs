@@ -346,7 +346,7 @@ pub(super) mod tests {
         assert_eq!(command_help("--help"), "print this help");
         assert_eq!(
             command_help("--build"),
-            "compile each <contract>/{sdk,solang} into out/<name>/"
+            "compile each <contract>/{sdk,solang} into out/<name>/, and the solang side again with --release"
         );
         // The note under the commands is not part of the last one.
         assert_eq!(command_help("--version"), "print the version");

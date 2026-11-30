@@ -178,7 +178,7 @@ impl Report {
 const WIDTH: usize = 90;
 
 /// Bumped when the shape of the `--json` document changes.
-const SCHEMA_VERSION: u32 = 12;
+const SCHEMA_VERSION: u32 = 13;
 
 /// Off with `--bare`: the text reports then print no notes and no lines that explain how
 /// they ran.
@@ -242,6 +242,7 @@ fn all(args: &cli::Compare) -> Result<()> {
         let doc = json!({
             "schema_version": SCHEMA_VERSION,
             "antlion": crate::VERSION.trim_start_matches("antlion version "),
+            "solang_build": if args.release { "release" } else { "default" },
             "pairs": pairs,
             "no_json": no_json,
             "failed": failed
@@ -270,18 +271,27 @@ fn all(args: &cli::Compare) -> Result<()> {
 /// Compare one pair. In JSON mode the result is the pair's object; in text mode the
 /// reports are printed and the result is `None`.
 fn pair(name: &str, args: &cli::Compare, no_json: &mut Vec<String>) -> Result<Option<Value>> {
-    let (sdk_wasm, solang_wasm) = load(name)?;
+    let solang_file = if args.release {
+        "solang_release.wasm"
+    } else {
+        "solang.wasm"
+    };
+    let (sdk_wasm, solang_wasm) = load(name, solang_file)?;
     let sdk =
         Contract::load(&sdk_wasm).map_err(|e| Error::failed(format!("{name} sdk.wasm: {e}")))?;
     let solang = Contract::load(&solang_wasm)
-        .map_err(|e| Error::failed(format!("{name} solang.wasm: {e}")))?;
+        .map_err(|e| Error::failed(format!("{name} {solang_file}: {e}")))?;
 
     // In JSON mode each report adds its key here; in text mode it prints.
     let mut pair = args
         .json
         .then(|| Map::from_iter([("name".to_string(), json!(name))]));
     if !args.json {
-        title(name);
+        title(&if args.release {
+            format!("{name} (solang --release)")
+        } else {
+            name.to_string()
+        });
     }
     if args.reports.iter().any(|r| r.calls()) {
         let gaps = interface::gaps(&sdk, &solang);
@@ -453,20 +463,25 @@ fn emit<D>(
     }
 }
 
-/// Both builds of `name`, read from `out/`.
-fn load(name: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+/// Both builds of `name`, read from `out/`: `sdk.wasm`, and `solang` for the Solidity side.
+fn load(name: &str, solang: &str) -> Result<(Vec<u8>, Vec<u8>)> {
     let sdk_path = format!("out/{name}/sdk.wasm");
-    let solang_path = format!("out/{name}/solang.wasm");
+    let solang_path = format!("out/{name}/{solang}");
 
-    if !Path::new(&sdk_path).exists() || !Path::new(&solang_path).exists() {
+    if !Path::new(&sdk_path).exists() {
         return Err(Error::failed(format!(
             "no build for `{name}` in out/{name}/"
+        )));
+    }
+    if !Path::new(&solang_path).exists() {
+        return Err(Error::failed(format!(
+            "no {solang} for `{name}` in out/{name}/; build the pair again"
         )));
     }
 
     Ok((
         fs::read(&sdk_path).map_err(|_| Error::failed("failed to read sdk.wasm"))?,
-        fs::read(&solang_path).map_err(|_| Error::failed("failed to read solang.wasm"))?,
+        fs::read(&solang_path).map_err(|_| Error::failed(format!("failed to read {solang}")))?,
     ))
 }
 

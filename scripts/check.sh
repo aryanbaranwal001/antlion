@@ -21,6 +21,8 @@ snapshot() {
     done
     $BIN --compare $(pairs) --report all > "$1/all.txt"
     $BIN --compare $(pairs) --report all --json > "$1/all.json"
+    $BIN --compare $(pairs) --report all --release > "$1/all.release.txt"
+    $BIN --compare $(pairs) --report all --release --json > "$1/all.release.json"
 }
 
 case "${1:-}" in

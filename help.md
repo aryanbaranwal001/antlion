@@ -4,14 +4,15 @@ the Rust soroban-sdk, and Solidity through Solang.
 USAGE
 
     antlion --build <contract>...
-    antlion --compare <name>... --report <report>... [--json] [--bare] [--jobs <n>]
+    antlion --compare <name>... --report <report>... [--json] [--bare] [--release] [--jobs <n>]
     antlion --interactive
     antlion --help
     antlion --version
 
 COMMANDS
 
-    --build <contract>... compile each <contract>/{sdk,solang} into out/<name>/
+    --build <contract>... compile each <contract>/{sdk,solang} into out/<name>/,
+                          and the solang side again with --release
     --compare <name>...   diff both builds of each contract, in the order given
     --interactive         open a terminal UI that suggests each word of a command as
                           you type it, runs it, and shows its output
@@ -36,6 +37,9 @@ OPTIONS
                           two or more arguments with a class of its own for each
                           argument, every combination for 2 or 3 and a pairwise
                           set for more
+    --release             compare with the Solidity build made with solang
+                          --release, which leaves out the prints and the runtime
+                          error logs
     --jobs <n>            threads for the reports that call contracts; default 4,
                           or fewer on a machine with fewer cores
 
@@ -137,12 +141,14 @@ EXAMPLES
 
 NOTES
 
-    --compare reads out/<name>/{sdk,solang}.wasm, so run --build first.
+    --compare reads out/<name>/{sdk,solang}.wasm, so run --build first. With
+    --release it reads out/<name>/solang_release.wasm for the Solidity side.
     --detail, --dump and --combine change only the report right before them:
     cost --detail, opcodes --detail, opcodes --dump or returns --combine. To
     change more than one report, give each its own flag. After any other report,
     or after all, they are an error.
-    --json, --bare and --jobs <n> come after the report names, in any order.
+    --json, --bare, --release and --jobs <n> come after the report names, in
+    any order.
     The results are the same for every --jobs value.
     --bare changes only the text reports; the JSON is the same with or without it.
     With --json, --detail changes nothing: the opcodes JSON always lists every

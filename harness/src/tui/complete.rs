@@ -31,7 +31,7 @@ pub struct Suggestion {
 const COMMANDS: [&str; 4] = ["--compare", "--build", "--help", "--version"];
 
 /// The flags after the reports that fit every report, in the order they are suggested.
-const TRAILING: [&str; 3] = ["--json", "--bare", "--jobs"];
+const TRAILING: [&str; 4] = ["--json", "--bare", "--release", "--jobs"];
 
 /// The word the cursor is at the end of: the text of `before` after its last space.
 pub fn word(before: &str) -> &str {
@@ -264,22 +264,30 @@ mod tests {
         let after_size = texts("--compare flow --report size ");
         assert!(!after_size.contains(&"size".to_string()));
         assert!(!after_size.contains(&"all".to_string()));
-        assert_eq!(after_size[after_size.len() - 3..], TRAILING);
+        assert_eq!(after_size[after_size.len() - 4..], TRAILING);
         assert!(!after_size.contains(&"--detail".to_string()));
         assert!(!after_size.contains(&"--dump".to_string()));
 
         assert_eq!(
             texts("--compare flow --report all "),
-            ["returns", "cost", "opcodes", "--json", "--bare", "--jobs"]
+            [
+                "returns",
+                "cost",
+                "opcodes",
+                "--json",
+                "--bare",
+                "--release",
+                "--jobs"
+            ]
         );
         assert_eq!(
             texts("--compare flow --report cost --json "),
-            ["--bare", "--jobs"]
+            ["--bare", "--release", "--jobs"]
         );
         assert!(texts("--compare flow --report size --jobs ").is_empty());
         assert_eq!(
             texts("--compare flow --report size --jobs 2 "),
-            ["--json", "--bare"]
+            ["--json", "--bare", "--release"]
         );
     }
 
@@ -289,7 +297,7 @@ mod tests {
         let t = texts("--compare flow --report opcodes ");
         assert_eq!(t[..3], ["--detail", "--dump", "size"]);
         assert!(!t.contains(&"opcodes".to_string()));
-        assert_eq!(t[t.len() - 3..], TRAILING);
+        assert_eq!(t[t.len() - 4..], TRAILING);
         // After cost, only --detail fits.
         let t = texts("--compare flow --report cost ");
         assert_eq!(t[..2], ["--detail", "size"]);
@@ -298,7 +306,7 @@ mod tests {
         let t = texts("--compare flow --report opcodes size ");
         assert_eq!(t[0], "sections");
         assert!(!t.iter().any(|f| f == "--detail" || f == "--dump"));
-        assert_eq!(t[t.len() - 3..], TRAILING);
+        assert_eq!(t[t.len() - 4..], TRAILING);
         // After a flag, more reports can come, and the next one can take its own flag.
         let t = texts("--compare flow --report opcodes --dump ");
         assert_eq!(t[0], "size");
