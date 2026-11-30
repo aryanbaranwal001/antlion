@@ -25,6 +25,7 @@ a contract pair, see the [README](README.md).
    - [ttl](#ttl)
    - [sequence](#sequence)
    - [events](#events)
+   - [auth](#auth)
    - [opcodes](#opcodes)
    - [functions](#functions)
    - [layout](#layout)
@@ -97,7 +98,7 @@ verdicts and the `[warn]`, `[err]` and `[skip]` lines also stay. The JSON is the
 or without it.
 
 `--jobs <n>` sets how many threads the reports that call contracts use: `returns`, `cost`,
-`scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence` and `events`. The default is 4, or fewer on a machine with fewer
+`scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence`, `events` and `auth`. The default is 4, or fewer on a machine with fewer
 cores. More threads are faster and use more memory, and `--jobs 1` uses the least memory.
 The results are the same for every value. If the system cannot start the threads, antlion
 prints a warning and runs every call on one thread.
@@ -258,7 +259,7 @@ CI. The numbers are the same as in the text reports.
 - Returned values and errors are strings, in full. The text cuts them to fit a column.
 - `returns` and `sequence` count the calls that disagreed in `disagreed`, and the calls
   that failed on both sides with different errors in `errors_differ`.
-- `returns`, `cost`, `scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence` and `events` have `no_spec`, true when
+- `returns`, `cost`, `scaling`, `ledger`, `access`, `trace`, `ttl`, `sequence`, `events` and `auth` have `no_spec`, true when
   the contract has no spec and nothing was called, and `skipped`, the functions whose
   argument types antlion cannot build. `scaling` also has `unsized`, the functions with no
   argument that can carry a size.
@@ -291,6 +292,7 @@ and the `cost` JSON always has every cost type.
 | [`ttl`](#ttl) | How long does each entry live, what rent does each side pay, and what happens when an entry expires? |
 | [`sequence`](#sequence) | Do both sides agree when each call builds on the calls before it? |
 | [`events`](#events) | Do both sides emit the same events, and what does a failure say? |
+| [`auth`](#auth) | Does each side ask the signer to authorize the same calls? |
 | [`opcodes`](#opcodes) | What kind of code does each side produce? |
 | [`functions`](#functions) | Which functions account for the size and complexity? |
 | [`layout`](#layout) | What memory, tables and globals does each side declare? |
@@ -795,6 +797,53 @@ failed call, only its diagnostics.
 
 In `--json`, each function has `events`, the verdict, and for each side the `result` and
 every event with its `kind`, `topics`, `data` and `failed_call`.
+
+### auth
+
+Calls every function with `small` arguments in recording auth mode, where the host grants
+every authorization and records what it would have asked for. For each address that must
+authorize the call, it shows the payload the host records on each side.
+
+Each side is deployed twice into one host. The first deploy is the `caller`, the contract
+that is called. An argument named `callee` gets the second deploy, so a function can call
+the other contract. Every other `address` argument gets one account, `user`.
+
+Each function runs twice:
+
+| User | Means |
+|---|---|
+| `account` | `user` is a plain account, so it signs its own payload, with a nonce |
+| `source account` | `user` is the source account of the transaction, which needs no signature and no nonce |
+
+Each payload has four parts:
+
+| Part | Means |
+|---|---|
+| credential | who authorizes: `address user`, or `source account` |
+| nonce | the number that makes the signature good for one use only, or `none` |
+| hash | the start of the sha256 of the payload a signer signs, or `none` for the source account |
+| tree | the invocation tree: each call that must be authorized, then the calls under it in braces |
+
+A tree such as `caller.call_auth(callee, user) { callee.need_auth(user) }` means that one
+signature covers `call_auth` and the `need_auth` call it makes. The hash covers the network,
+the nonce, the tree and an expiration ledger fixed at 1000, so two equal hashes mean a signer
+signs the same bytes on both sides.
+
+Each case ends with one of:
+
+| Line | Means |
+|---|---|
+| `auth: same` | both sides answered the same and recorded the same payloads |
+| `auth: differs: ...` | the answer, the payload count, the tree, the credential, the nonce or the hash differ |
+| `auth: none asked` | neither side asked any address to authorize the call |
+| `auth: not compared, a deploy failed` | one side could not be deployed |
+
+A function that asks nothing in both cases takes one line: `call_self(address) -> u32 → auth: none asked`.
+A contract that asks for its own address, such as a callee that asks for its caller, records
+nothing: the host grants it because that contract made the call.
+
+In `--json`, each function has `cases`, one for each user, each with `auth`, the verdict, and
+for each side the `answer` and every payload with its `credential`, `nonce`, `tree` and `hash`.
 
 ### opcodes
 
